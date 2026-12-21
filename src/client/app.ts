@@ -541,13 +541,15 @@ function columnHtml(title: string, groups: [string, string][], visible: Account[
   const manualTotal = manual.reduce((s, m) => s + m.value, 0);
   const total = sum(visible.filter((a) => groups.some(([g]) => g === groupOf(a)))) + manualTotal;
   const body = groups.map(([g, label]) => {
-    const v = visible.filter((a) => groupOf(a) === g);
-    const h = showHidden ? hidden.filter((a) => groupOf(a) === g) : [];
+    // Groups keep their order (Cash, Investments, …); accounts inside a group go highest balance first.
+    const byBal = (x: Account, y: Account) => (y.current_balance ?? 0) - (x.current_balance ?? 0);
+    const v = visible.filter((a) => groupOf(a) === g).sort(byBal);
+    const h = showHidden ? hidden.filter((a) => groupOf(a) === g).sort(byBal) : [];
     if (!v.length && !h.length) return '';
     return `<div class="acct-group"><h4><span>${label}</span><span class="num">${money(sum(v), 'USD', false)}</span></h4>
       ${v.map((a) => accountRow(a, false)).join('')}${h.map((a) => accountRow(a, true)).join('')}</div>`;
   }).join('') + (manual.length ? `<div class="acct-group"><h4><span>${isDebt ? 'Loans you entered' : 'Property & vehicles'}</span><span class="num">${money(manualTotal, 'USD', false)}</span></h4>
-      ${manual.map(manualRow).join('')}</div>` : '');
+      ${[...manual].sort((x, y) => y.value - x.value).map(manualRow).join('')}</div>` : '');
   const kinds = isDebt ? (['loan'] as const) : (['home', 'car', 'other'] as const);
   const col = isDebt ? 'debt' : 'asset';
   const form = addManualOpen === col ? `<form class="manual-add" data-col="${col}" autocomplete="off">
