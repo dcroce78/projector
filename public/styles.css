@@ -210,7 +210,7 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > *, .col-main > *, .col
 /* ---------- things you track by hand ---------- */
 .micon { flex: none; width: 22px; height: 22px; display: inline-grid; place-items: center; color: var(--navy); }
 .micon svg, .kind svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.micon svg circle { fill: currentColor; }
+.micon svg circle[r=".9"] { fill: currentColor; } /* car wheels only */
 .manual-form { gap: 8px; }
 .manual-form input[name="name"] { flex: 1; min-width: 0; }
 .manual-form input[name="value"] { width: 120px; }
@@ -535,3 +535,15 @@ th.sorted .sortarrow { color: var(--navy); }
 .hold-table .sym { font-weight: 700; white-space: nowrap; }
 .hold-table .hname { color: var(--ink-2); font-size: 13px; max-width: 360px; }
 .hold-table .down { color: var(--alert); }
+
+/* add-asset form: show the fields for the chosen kind */
+.manual-add .f-metal, .manual-add .f-crypto { display: none; }
+.manual-add:has(input[name="kind"][value="metal"]:checked) .f-metal,
+.manual-add:has(input[name="kind"][value="crypto"]:checked) .f-crypto { display: flex; }
+.manual-add:has(input[name="kind"][value="metal"]:checked) .f-valued,
+.manual-add:has(input[name="kind"][value="crypto"]:checked) .f-valued { display: none; }
+.manual-add:has(input[name="kind"][value="metal"]:checked) .f-named::placeholder,
+.manual-add:has(input[name="kind"][value="crypto"]:checked) .f-named::placeholder { color: transparent; }
+.manual-add .manual-add-row select { flex: 0 0 auto; }
+.kinds { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+.item-form label { display: inline-flex; align-items: center; gap: 6px; }

@@ -162,6 +162,11 @@ for (const [table, col, type] of [
   ['account_prefs', 'loan_kind', 'TEXT'],
   ['account_prefs', 'nickname', 'TEXT'],      // your name for the account (bank's name is kept)     // your loan category (mortgage, auto, ...); NULL = guess
   ['manual_items', 'loan_kind', 'TEXT'],
+  // Metals and crypto: value = quantity × unit_price (prices entered by you for now; a live feed can fill unit_price later)
+  ['manual_items', 'quantity', 'REAL'],
+  ['manual_items', 'unit', 'TEXT'],          // oz (troy) | g | kg | coin
+  ['manual_items', 'unit_price', 'REAL'],
+  ['manual_items', 'symbol', 'TEXT'],        // gold | silver | platinum | palladium | BTC | ETH | ...
 ] as const) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);

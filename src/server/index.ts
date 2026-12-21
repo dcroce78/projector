@@ -292,32 +292,50 @@ app.patch('/api/accounts/:id', (req, res) => {
 
 const LOAN_KINDS = new Set(['mortgage', 'auto', 'student', 'personal', 'heloc', 'other']);
 
-const MANUAL_KINDS = new Set(['home', 'car', 'other', 'loan']);
-function manualBody(b: any, partial: boolean): { error?: string; kind?: string; name?: string; value?: number } {
-  const out: { kind?: string; name?: string; value?: number } = {};
+const MANUAL_KINDS = new Set(['home', 'car', 'other', 'loan', 'metal', 'crypto']);
+const UNITS = new Set(['oz', 'g', 'kg', 'coin']);
+type ManualIn = { kind?: string; name?: string; value?: number; loan_kind?: string | null; quantity?: number | null; unit?: string | null; unit_price?: number | null; symbol?: string | null };
+
+function manualBody(b: any, partial: boolean, cur?: any): ManualIn & { error?: string } {
+  const out: ManualIn = {};
+  const num = (v: any) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e12;
   if (!partial || 'kind' in b) { if (!MANUAL_KINDS.has(b.kind)) return { error: 'Pick what kind it is.' }; out.kind = b.kind; }
   if (!partial || 'name' in b) { if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 80) return { error: 'Give it a name.' }; out.name = b.name.trim(); }
-  if ('loan_kind' in b) { if (b.loan_kind !== null && !LOAN_KINDS.has(b.loan_kind)) return { error: 'Unknown loan type' }; (out as any).loan_kind = b.loan_kind; }
-  if (!partial || 'value' in b) { if (typeof b.value !== 'number' || !Number.isFinite(b.value) || b.value < 0 || b.value > 1e9) return { error: 'Enter a value of $0 or more.' }; out.value = b.value; }
+  if ('loan_kind' in b) { if (b.loan_kind !== null && !LOAN_KINDS.has(b.loan_kind)) return { error: 'Unknown loan type' }; out.loan_kind = b.loan_kind; }
+  const kind = out.kind ?? cur?.kind;
+  if (kind === 'metal' || kind === 'crypto') {
+    // Priced items: amount × price per unit. The stored value is kept in sync for totals and history.
+    if (!partial || 'quantity' in b) { if (!num(b.quantity) || b.quantity <= 0) return { error: 'Enter how much you have.' }; out.quantity = b.quantity; }
+    if (!partial || 'unit_price' in b) { if (!num(b.unit_price)) return { error: 'Enter the price per unit.' }; out.unit_price = b.unit_price; }
+    if (!partial || 'unit' in b) { const u = kind === 'crypto' ? 'coin' : b.unit; if (!UNITS.has(u)) return { error: 'Pick a unit.' }; out.unit = u; }
+    if ('symbol' in b) { if (b.symbol !== null && (typeof b.symbol !== 'string' || b.symbol.length > 20)) return { error: 'Bad symbol' }; out.symbol = b.symbol ? String(b.symbol).trim() : null; }
+    const q = out.quantity ?? cur?.quantity, p = out.unit_price ?? cur?.unit_price;
+    if (q != null && p != null) out.value = Math.round(q * p * 100) / 100;
+  } else if (!partial || 'value' in b) {
+    if (!num(b.value) || b.value > 1e9) return { error: 'Enter a value of $0 or more.' };
+    out.value = b.value;
+  }
   return out;
 }
 
 app.post('/api/manual', (req, res) => {
   const b = manualBody(req.body ?? {}, false);
   if (b.error) return res.status(400).json({ message: b.error });
-  const r = db.prepare('INSERT INTO manual_items (kind, name, value, loan_kind, updated_at) VALUES (?, ?, ?, ?, ?)')
-    .run(b.kind!, b.name!, b.value!, (b as any).loan_kind ?? null, new Date().toISOString());
+  const r = db.prepare('INSERT INTO manual_items (kind, name, value, loan_kind, quantity, unit, unit_price, symbol, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(b.kind!, b.name!, b.value!, b.loan_kind ?? null, b.quantity ?? null, b.unit ?? null, b.unit_price ?? null, b.symbol ?? null, new Date().toISOString());
   res.json({ id: Number(r.lastInsertRowid) });
 });
 
 app.patch('/api/manual/:id', (req, res) => {
-  const b = manualBody(req.body ?? {}, true);
-  if (b.error) return res.status(400).json({ message: b.error });
   const cur = db.prepare('SELECT * FROM manual_items WHERE id = ?').get(Number(req.params.id)) as any;
   if (!cur) return res.status(404).json({ message: 'Not found' });
-  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, updated_at = ? WHERE id = ?')
-    .run(b.kind ?? cur.kind, b.name ?? cur.name, b.value ?? cur.value, 'loan_kind' in b ? (b as any).loan_kind : cur.loan_kind,
-      'value' in b || 'name' in b ? new Date().toISOString() : cur.updated_at, cur.id);
+  const b = manualBody(req.body ?? {}, true, cur);
+  if (b.error) return res.status(400).json({ message: b.error });
+  const pick = <K extends keyof ManualIn>(k: K) => (k in b ? b[k] : cur[k]);
+  const changedValue = ['value', 'name', 'quantity', 'unit_price'].some((k) => k in b);
+  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, quantity = ?, unit = ?, unit_price = ?, symbol = ?, updated_at = ? WHERE id = ?')
+    .run(pick('kind'), pick('name'), pick('value'), pick('loan_kind'), pick('quantity'), pick('unit'), pick('unit_price'), pick('symbol'),
+      changedValue ? new Date().toISOString() : cur.updated_at, cur.id);
   res.json({ ok: true });
 });
 
@@ -497,7 +515,7 @@ app.get('/api/dashboard', (_req, res) => {
     (l) => ({ account_id: l.account_id, kind: l.kind, ...JSON.parse(l.data) }),
   );
   const holdings = db.prepare('SELECT account_id, security_id, name, ticker, type, quantity, price, value, cost_basis, currency FROM holdings ORDER BY value DESC').all();
-  const manual = db.prepare('SELECT id, kind, name, value, loan_kind, updated_at FROM manual_items ORDER BY kind, name').all();
+  const manual = db.prepare('SELECT id, kind, name, value, loan_kind, quantity, unit, unit_price, symbol, updated_at FROM manual_items ORDER BY kind, name').all();
   const snapshots = db.prepare('SELECT account_id, date, balance FROM balance_snapshots ORDER BY date').all();
   res.json({ accounts, transactions: txOut, liabilities, holdings, manual, snapshots });
 });

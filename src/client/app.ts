@@ -43,7 +43,8 @@ type RecurringCfg = {
   custom: { id: number; label: string; amount: number; cadence: string; anchor_date: string }[];
   dismissed: { stream_key: string; label: string | null }[];
 };
-type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan'; name: string; value: number; loan_kind: string | null; updated_at: string };
+type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan' | 'metal' | 'crypto'; name: string; value: number; loan_kind: string | null;
+  quantity: number | null; unit: string | null; unit_price: number | null; symbol: string | null; updated_at: string };
 type Snapshot = { account_id: string; date: string; balance: number | null };
 type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[] };
 
@@ -523,6 +524,8 @@ const ICONS: Record<Manual['kind'], string> = {
   car: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16.5V12l2-5h12l2 5v4.5M4 16.5h16M4 16.5V19h3v-2.5M17 16.5V19h3v-2.5M4 12h16"/><circle cx="7.5" cy="14.2" r=".9"/><circle cx="16.5" cy="14.2" r=".9"/></svg>',
   other: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8 12 4l8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg>',
   loan: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v11H4zM4 11h16M8 15h3"/></svg>',
+  metal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l2-5h6l2 5zM11 19l2-5h6l2 5zM7 14l2-5h6l2 5"/></svg>',
+  crypto: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 7.5v9M12.5 7.5v1M12.5 15.5v1M9 8.5h4.2a1.9 1.9 0 0 1 0 3.8H9h4.6a1.9 1.9 0 0 1 0 3.8H9"/></svg>',
 };
 // Loan categories: guessed from the bank's subtype and the loan's name, changeable by you.
 type LoanKind = 'mortgage' | 'auto' | 'student' | 'personal' | 'heloc' | 'other';
@@ -549,7 +552,22 @@ const manualLoanKind = (m: Manual): LoanKind => (m.loan_kind as LoanKind) || gue
 const loanKindSelect = (attr: string, id: string | number, cur: LoanKind) =>
   `<select class="kindsel" ${attr}="${esc(String(id))}" aria-label="Loan type">${(Object.keys(LOAN_KIND_LABEL) as LoanKind[]).map((k) => `<option value="${k}"${k === cur ? ' selected' : ''}>${LOAN_KIND_LABEL[k]}</option>`).join('')}</select>`;
 
-const KIND_LABEL: Record<Manual['kind'], string> = { home: 'Home', car: 'Vehicle', other: 'Other asset', loan: 'Loan or mortgage' };
+const KIND_LABEL: Record<Manual['kind'], string> = { home: 'Home', car: 'Vehicle', other: 'Other asset', loan: 'Loan or mortgage', metal: 'Precious metal', crypto: 'Crypto' };
+// Metals and crypto are priced: value = amount × price per unit (entered by you for now).
+const isPriced = (m: Manual) => m.kind === 'metal' || m.kind === 'crypto';
+const UNIT_LABEL: Record<string, string> = { oz: 'oz', g: 'g', kg: 'kg', coin: '' };
+const METALS = ['Gold', 'Silver', 'Platinum', 'Palladium', 'Other'];
+const fmtQty = (q: number | null) => (q == null ? '—' : q.toLocaleString('en-US', { maximumFractionDigits: 8 }));
+function amountText(m: Manual) {
+  if (privacy) return '•••';
+  return m.kind === 'crypto' ? `${fmtQty(m.quantity)} ${esc(m.symbol ?? '')}` : `${fmtQty(m.quantity)} ${UNIT_LABEL[m.unit ?? 'oz']}`;
+}
+const priceText = (m: Manual) => `${money(m.unit_price)}/${m.kind === 'crypto' ? esc(m.symbol || 'coin') : UNIT_LABEL[m.unit ?? 'oz']}`;
+const ASSET_MANUAL_GROUPS: [string, string, Manual['kind'][]][] = [
+  ['property', 'Property & vehicles', ['home', 'car', 'other']],
+  ['metal', 'Precious metals', ['metal']],
+  ['crypto', 'Crypto', ['crypto']],
+];
 
 const mName = (m: Manual) => (privacy ? KIND_LABEL[m.kind] : m.name);
 
@@ -558,14 +576,17 @@ function manualRow(m: Manual) {
     return `<form class="acct manual-form" data-manual="${m.id}">
       <span class="micon">${ICONS[m.kind]}</span>
       <input name="name" value="${esc(m.name)}" aria-label="Name" required maxlength="80">
-      <input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>
+      ${isPriced(m)
+        ? `<input name="quantity" type="number" min="0" step="any" value="${m.quantity ?? ''}" aria-label="Amount" required>
+           <input name="unit_price" type="number" min="0" step="any" value="${m.unit_price ?? ''}" aria-label="Price per unit" required>`
+        : `<input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>`}
       <button class="btn small primary">Save</button>
       <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button>
     </form>`;
   }
   return `<div class="acct">
     <span class="micon">${m.kind === 'loan' ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
-    <div class="acct-main"><div class="l1" title="${esc(mName(m))}"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div><div class="l2 muted small">${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}</div></div>
+    <div class="acct-main"><div class="l1" title="${esc(mName(m))}"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div><div class="l2 muted small">${isPriced(m) ? `${amountText(m)} × ${priceText(m)} · ${ago(m.updated_at)}` : `${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}`}</div></div>
     <div class="num acct-bal">${money(m.value, 'USD', false)}</div>
     <button class="btn small ghost acct-hide" data-edit-manual="${m.id}" aria-label="Update ${esc(mName(m))}">Update</button>
   </div>`;
@@ -585,17 +606,32 @@ function columnHtml(title: string, groups: [string, string][], visible: Account[
     if (!v.length && !h.length) return '';
     return `<div class="acct-group"><h4><span>${label}</span><span class="num">${money(sum(v), 'USD', false)}</span></h4>
       ${v.map((a) => accountRow(a, false)).join('')}${h.map((a) => accountRow(a, true)).join('')}</div>`;
-  }).join('') + (manual.length ? `<div class="acct-group"><h4><span>${isDebt ? 'Loans you entered' : 'Property & vehicles'}</span><span class="num">${money(manualTotal, 'USD', false)}</span></h4>
-      ${[...manual].sort((x, y) => y.value - x.value).map(manualRow).join('')}</div>` : '');
-  const kinds = isDebt ? (['loan'] as const) : (['home', 'car', 'other'] as const);
+  }).join('') + (isDebt ? [['loan', 'Loans you entered', ['loan']] as [string, string, Manual['kind'][]]] : ASSET_MANUAL_GROUPS).map(([, label, kinds]) => {
+    const list = manual.filter((m) => kinds.includes(m.kind)).sort((x, y) => y.value - x.value);
+    if (!list.length) return '';
+    return `<div class="acct-group"><h4><span>${label}</span><span class="num">${money(list.reduce((t, m) => t + m.value, 0), 'USD', false)}</span></h4>
+      ${list.map(manualRow).join('')}</div>`;
+  }).join('');
+  const kinds = isDebt ? (['loan'] as const) : (['home', 'car', 'metal', 'crypto', 'other'] as const);
   const col = isDebt ? 'debt' : 'asset';
   const form = addManualOpen === col ? `<form class="manual-add" data-col="${col}" autocomplete="off">
       ${kinds.length > 1 ? `<div class="kinds" role="radiogroup" aria-label="What is it?">${kinds.map((k, i) => `<label class="kind"><input type="radio" name="kind" value="${k}"${i === 0 ? ' checked' : ''}><span>${ICONS[k]}${KIND_LABEL[k]}</span></label>`).join('')}</div>`
         : `<input type="hidden" name="kind" value="loan"><div class="kinds" role="radiogroup" aria-label="Loan type">${(Object.keys(LOAN_KIND_LABEL) as LoanKind[]).map((k, i) => `<label class="kind"><input type="radio" name="loan_kind" value="${k}"${i === 0 ? ' checked' : ''}><span>${LOAN_ICONS[k]}${LOAN_KIND_LABEL[k]}</span></label>`).join('')}</div>`}
-      <input name="name" placeholder="${isDebt ? 'Name, e.g. Home mortgage' : 'Name, e.g. 12 Oak St or 2019 Civic'}" aria-label="Name" required maxlength="80">
-      <div class="manual-add-row"><input name="value" type="number" min="0" step="1" placeholder="${isDebt ? 'Amount you still owe' : 'What it’s worth'}" aria-label="Value" required>
+      <div class="f-metal manual-add-row">
+        <select name="metal" aria-label="Metal">${METALS.map((x) => `<option>${x}</option>`).join('')}</select>
+        <input name="m_qty" type="number" min="0" step="any" placeholder="Weight" aria-label="Weight">
+        <select name="unit" aria-label="Unit"><option value="oz">troy oz</option><option value="g">grams</option><option value="kg">kg</option></select>
+      </div>
+      <div class="f-metal manual-add-row"><input name="m_price" type="number" min="0" step="any" placeholder="Price per unit, e.g. 2650" aria-label="Price per unit"></div>
+      <div class="f-crypto manual-add-row">
+        <input name="coin" placeholder="Coin, e.g. BTC" aria-label="Coin" maxlength="20" style="max-width:120px">
+        <input name="c_qty" type="number" min="0" step="any" placeholder="How much, e.g. 0.25" aria-label="Amount">
+        <input name="c_price" type="number" min="0" step="any" placeholder="Price per coin" aria-label="Price per coin">
+      </div>
+      <input name="name" class="f-named" placeholder="${isDebt ? 'Name, e.g. Home mortgage' : 'Name, e.g. 12 Oak St or 2019 Civic'}" aria-label="Name" maxlength="80">
+      <div class="manual-add-row"><input name="value" class="f-valued" type="number" min="0" step="1" placeholder="${isDebt ? 'Amount you still owe' : 'What it’s worth'}" aria-label="Value">
       <button class="btn small primary">Add</button><button type="button" class="btn small ghost quiet" data-cancel-manual>Cancel</button></div>
-      ${isDebt ? '' : '<p class="muted small" style="margin:0">Keep values current yourself. Zillow or Redfin for a home, Kelley Blue Book for a car.</p>'}
+      ${isDebt ? '' : '<p class="muted small f-hint" style="margin:0">Keep values current yourself. Zillow or Redfin for a home, Kelley Blue Book for a car; for metals and crypto enter today’s price per unit (live prices may come later).</p>'}
     </form>` : '';
   return `<div class="ov-col"><div class="ov-head"><span>${title}</span>
       <button class="textbtn add-mini" data-add-manual="${col}" aria-label="${isDebt ? 'Add a debt, like a loan or mortgage' : 'Add an asset, like a house or car'}">+ ${isDebt ? 'Add debt' : 'Add asset'}</button>
@@ -637,15 +673,32 @@ function wireManual(root: HTMLElement) {
   root.querySelectorAll<HTMLFormElement>('.manual-add').forEach((addForm) => (addForm.onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(addForm);
+    const kind = String(f.get('kind'));
+    const n = (k: string) => (String(f.get(k) ?? '').trim() === '' ? NaN : Number(f.get(k)));
+    let body: Record<string, unknown>;
+    if (kind === 'metal') {
+      const metal = String(f.get('metal'));
+      if (!(n('m_qty') > 0) || !(n('m_price') >= 0)) { toast('Enter the weight and the price per unit.', true); return; }
+      body = { kind, name: String(f.get('name') || metal).trim() || metal, symbol: metal.toLowerCase(), quantity: n('m_qty'), unit: f.get('unit'), unit_price: n('m_price') };
+    } else if (kind === 'crypto') {
+      const coin = String(f.get('coin') ?? '').trim().toUpperCase();
+      if (!coin || !(n('c_qty') > 0) || !(n('c_price') >= 0)) { toast('Enter the coin, how much you hold, and the price per coin.', true); return; }
+      body = { kind, name: String(f.get('name') || coin).trim() || coin, symbol: coin, quantity: n('c_qty'), unit: 'coin', unit_price: n('c_price') };
+    } else {
+      if (!String(f.get('name') ?? '').trim() || !(n('value') >= 0)) { toast('Enter a name and a value.', true); return; }
+      body = { kind, name: String(f.get('name')), value: n('value'), ...(f.get('loan_kind') ? { loan_kind: f.get('loan_kind') } : {}) };
+    }
     addManualOpen = '';
-    mutate('/api/manual', 'POST', { kind: f.get('kind'), name: String(f.get('name')), value: Number(f.get('value')), ...(f.get('loan_kind') ? { loan_kind: f.get('loan_kind') } : {}) }, `Added ${f.get('name')}.`);
+    mutate('/api/manual', 'POST', body, `Added ${body.name}.`);
   }));
   root.querySelectorAll<HTMLButtonElement>('[data-edit-manual]').forEach((x) => (x.onclick = () => { editingManual = Number(x.dataset.editManual); render(); }));
   root.querySelectorAll<HTMLFormElement>('.manual-form').forEach((f) => (f.onsubmit = (e) => {
     e.preventDefault();
     const d = new FormData(f);
     editingManual = 0;
-    mutate(`/api/manual/${f.dataset.manual}`, 'PATCH', { name: String(d.get('name')), value: Number(d.get('value')) }, 'Updated.');
+    const body: Record<string, unknown> = { name: String(d.get('name')) };
+    if (d.has('quantity')) { body.quantity = Number(d.get('quantity')); body.unit_price = Number(d.get('unit_price')); } else body.value = Number(d.get('value'));
+    mutate(`/api/manual/${f.dataset.manual}`, 'PATCH', body, 'Updated.');
   }));
   root.querySelectorAll<HTMLButtonElement>('[data-del-manual]').forEach((x) => (x.onclick = () => {
     if (!confirm(`Delete ${x.dataset.name}?`)) return;
@@ -1065,22 +1118,27 @@ function renderDetailPage(r: Route) {
     const isLoan = m.kind === 'loan';
     main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div>
       <section class="sheet acct-hero"><div class="hero-l"><span class="micon lg">${isLoan ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
-        <div><h1>${esc(mName(m))}</h1><div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · entered by you · updated ${ago(m.updated_at)}</div></div></div>
+        <div><h1>${esc(mName(m))}</h1><div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''} · entered by you · updated ${ago(m.updated_at)}</div></div></div>
         <div class="hero-r"><div class="big num">${money(m.value, 'USD', false)}</div><div class="muted small">${isLoan ? 'owed' : 'estimated value'}</div></div></section>
       <section class="sheet"><h2 style="margin-bottom:10px">Update</h2>
         <form class="manual-form item-form" data-manual="${m.id}">
           <input name="name" value="${esc(m.name)}" aria-label="Name" required maxlength="80">
-          <input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>
+          ${isPriced(m)
+            ? `<label class="small muted">Amount ${m.kind === 'crypto' ? `(${esc(m.symbol ?? '')})` : `(${UNIT_LABEL[m.unit ?? 'oz']})`} <input name="quantity" type="number" min="0" step="any" value="${m.quantity ?? ''}" required></label>
+               <label class="small muted">Price per ${m.kind === 'crypto' ? 'coin' : UNIT_LABEL[m.unit ?? 'oz']} <input name="unit_price" type="number" min="0" step="any" value="${m.unit_price ?? ''}" required></label>`
+            : `<input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>`}
           <button class="btn small primary">Save</button>
           <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button>
         </form>
         ${isLoan ? `<p class="small" style="margin:12px 0 0">Loan type: ${loanKindSelect('data-loan-manual', m.id, manualLoanKind(m))}</p>` : ''}
-        <p class="muted small" style="margin:12px 0 0">Projector doesn’t track history for things you enter by hand; it uses the value you set here.</p></section>`;
+        <p class="muted small" style="margin:12px 0 0">${isPriced(m) ? 'Value = amount × price. Update the price when you like; live prices may come later.' : 'Projector doesn’t track history for things you enter by hand; it uses the value you set here.'}</p></section>`;
     main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
     main.querySelector<HTMLFormElement>('.item-form')!.onsubmit = (e) => {
       e.preventDefault();
       const d = new FormData(e.target as HTMLFormElement);
-      mutate(`/api/manual/${m.id}`, 'PATCH', { name: String(d.get('name')), value: Number(d.get('value')) }, 'Saved.');
+      const body: Record<string, unknown> = { name: String(d.get('name')) };
+      if (d.has('quantity')) { body.quantity = Number(d.get('quantity')); body.unit_price = Number(d.get('unit_price')); } else body.value = Number(d.get('value'));
+      mutate(`/api/manual/${m.id}`, 'PATCH', body, 'Saved.');
     };
     main.querySelector<HTMLButtonElement>('[data-del-manual]')!.onclick = () => {
       if (!confirm(`Delete ${m.name}?`)) return;
