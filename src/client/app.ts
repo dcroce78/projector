@@ -118,7 +118,6 @@ let detected: Stream[] = [];
 let recurringCfg: RecurringCfg = { custom: [], dismissed: [] };
 const addOpen: Record<string, boolean> = { bills: false, income: false };
 let editingLimit = '';
-let recentAll = false;
 let recentCat = '';   // category pill picked in Last 48 hours ('' = all)
 let editingManual = 0;
 let editingName = false;
@@ -401,9 +400,7 @@ function render() {
   main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
   renderNetWorthChart();
   main.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
-  const rm = document.getElementById('recent-more');
-  if (rm) rm.onclick = () => { recentAll = !recentAll; render(); };
-  main.querySelectorAll<HTMLButtonElement>('[data-rcat]').forEach((b) => (b.onclick = () => { recentCat = b.dataset.rcat ?? ''; recentAll = false; render(); }));
+  main.querySelectorAll<HTMLButtonElement>('[data-rcat]').forEach((b) => (b.onclick = () => { recentCat = b.dataset.rcat ?? ''; render(); }));
   renderCalendar();
   renderRecurring('bills');
   renderRecurring('income');
@@ -1096,7 +1093,7 @@ function recentHtml() {
       ${[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => `<button class="rpill${recentCat === c ? ' on' : ''}" data-rcat="${esc(c)}">${esc(titleCase(c || null))} <span>${n}</span></button>`).join('')}
     </div>` : '';
   const list = recentCat ? recent.filter((t) => (t.pfc_primary ?? '') === recentCat) : recent;
-  const shown = list.slice(0, recentAll ? 999 : 10);
+  const shown = list;
   const rows = shown.map((t) => {
     const inflow = t.amount < 0;
     const a = accts.get(t.account_id);
@@ -1108,7 +1105,7 @@ function recentHtml() {
   }).join('');
   return `<h2 class="side-title">Last 48 hours</h2>${pills}
     ${rows || '<p class="muted small" style="margin:0">Nothing has posted in the last two days.</p>'}
-    ${list.length > 10 ? `<button class="btn small ghost" id="recent-more" style="margin-top:8px">${recentAll ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}`;
+`;
 }
 const isSpendingOrPending = (t: Txn) => !NOT_SPENDING.has(t.pfc_primary ?? '');
 
@@ -1276,7 +1273,7 @@ function renderRecurring(kind: 'bills' | 'income') {
         <span class="muted small">${isIncome ? 'Paychecks, rent and other regular deposits' : 'Subscriptions, utilities, loans and other regular charges'}. Click a name to see every payment.</span></div>
       <div class="rec-total"><span class="num${isIncome ? ' in' : ''}">${isIncome ? '+' : ''}${money(perMonth, 'USD', false)}</span><span class="muted small">a month</span></div>
     </div>
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><table class="rec-table">
       <thead><tr><th>${isIncome ? 'From' : 'Bill'}</th><th>How often</th><th class="r">Amount</th><th class="r">Next</th><th>Source</th><th></th></tr></thead>
       <tbody>${list.map(row).join('') || `<tr><td colspan="6" class="muted">${isIncome ? 'No regular deposits found yet. Paychecks and rent show up after a couple of months of history, or add one below.' : 'No recurring bills found yet. Add one below.'}</td></tr>`}</tbody>
     </table></div>
@@ -1405,12 +1402,12 @@ function holdingsHtml() {
   if (!dash.holdings.length) return '';
   const rows = dash.holdings.map((h) => {
     const gain = h.value != null && h.cost_basis != null ? h.value - h.cost_basis : null;
-    return `<tr><td>${esc(h.ticker ?? '')} <span class="muted small">${esc(h.name ?? '')}</span></td>
+    return `<tr><td>${esc(h.ticker ?? '')} <span class="muted small hname">${esc(h.name ?? '')}</span></td>
       <td class="r num">${h.quantity != null ? h.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'}</td>
       <td class="r num">${money(h.price)}</td><td class="r num">${money(h.value)}</td>
       <td class="r num">${gain == null ? '—' : `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}`}</td></tr>`;
   });
-  return `<section class="sheet"><h2 style="margin-bottom:12px">Investments</h2><div class="table-wrap"><table>
+  return `<section class="sheet"><h2 style="margin-bottom:12px">Investments</h2><div class="table-wrap"><table class="hold-table">
     <thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Value</th><th class="r">Gain or loss</th></tr></thead>
     <tbody>${rows.join('')}</tbody></table></div></section>`;
 }
@@ -1437,7 +1434,7 @@ function renderTxns(onlyAcct = '') {
       <select id="tx-cat" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option value="${esc(c)}">${esc(titleCase(c || null))}</option>`).join('')}</select>
       <span class="muted small num" id="tx-sum"></span>
     </div>
-    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th>Account</th><th class="r">Amount</th></tr></thead><tbody id="tx-body"></tbody></table></div>
+    <div class="table-wrap"><table class="tx-table"><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th>Account</th><th class="r">Amount</th></tr></thead><tbody id="tx-body"></tbody></table></div>
     <div class="more" id="tx-more"></div>`;
   el.querySelectorAll<HTMLButtonElement>('.mchip').forEach((x) => (x.onclick = () => { txMonth = x.dataset.m!; txnLimit = 100; renderTxns(onlyAcct); }));
   const draw = () => {

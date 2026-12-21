@@ -416,3 +416,58 @@ td.r, th.r { text-align: right; }
   .cat-row { grid-template-columns: 110px 1fr 70px; gap: 8px; }
   .add-bill input[name="amount"] { width: 100px; }
 }
+
+/* ---------- category pills fill their rows ---------- */
+.rpills .rpill { flex: 1 1 auto; text-align: center; }
+
+/* ---------- phones (evaluated at 390px wide) ---------- */
+.dv { white-space: nowrap; }
+@media (max-width: 640px) {
+  /* top bar: brand on one row, actions on the next, all visible */
+  .topbar { flex-wrap: wrap; row-gap: 8px; padding: 10px 12px; }
+  .topbar .actions { width: 100%; justify-content: space-between; gap: 6px; }
+  .topbar .actions .btn { padding: 6px 10px; font-size: 13px; }
+  #bank-menu { flex: 1; min-width: 0; overflow: hidden; }
+  .bm-badge { margin-left: -8px; }
+  .bm-panel { position: fixed; left: 12px; right: 12px; top: 104px; width: auto; max-height: 70vh; overflow-y: auto; }
+
+  /* calendar: small amounts that stay on one line */
+  .bd { min-height: 46px; padding: 3px 4px; }
+  .bd .dv { font-size: 9.5px; letter-spacing: -0.02em; }
+
+  /* tables: drop secondary columns so the rest fits the screen */
+  .rec-table th:nth-child(2), .rec-table td:nth-child(2),
+  .rec-table th:nth-child(5), .rec-table td:nth-child(5) { display: none; }
+  .rec-table td, .rec-table th { padding: 8px 4px; }
+  .rec-table td:nth-child(4) { white-space: nowrap; }
+  .rec-table .rec-detail td { display: table-cell; }
+  .hist th:nth-child(3), .hist td:nth-child(3), .hist th:nth-child(4), .hist td:nth-child(4) { display: none; }
+  .hold-table th:nth-child(2), .hold-table td:nth-child(2), .hold-table th:nth-child(3), .hold-table td:nth-child(3) { display: none; }
+  .hold-table .hname { display: none; }
+  .tx-table th:nth-child(3), .tx-table td:nth-child(3), .tx-table th:nth-child(4), .tx-table td:nth-child(4) { display: none; }
+  .tx-table td { padding: 8px 4px; }
+  .rec-head { flex-wrap: wrap; }
+  .rec-head h2 { font-size: 17px; }
+  .rec-total .num { font-size: 20px; }
+
+  /* account pages */
+  .acct-hero { flex-direction: column; align-items: flex-start; }
+  .hero-r { text-align: left; }
+  .hero-r .big { font-size: 30px; }
+  .hero-l h1 { font-size: 21px; }
+  .rename-form input { min-width: 0; flex: 1; }
+}
+@media (max-width: 640px) { .topadd-label { display: none; } .topbar .btn.topadd::after { content: 'Add'; } }
+
+/* Never let a wide child (month buttons, tables) stretch the page past the screen. */
+main { grid-template-columns: minmax(0, 1fr); }
+.sheet { min-width: 0; max-width: 100%; }
+@media (max-width: 1100px) { .layout > *, .col-main > * { width: 100%; max-width: 100%; } }
+@media (max-width: 640px) {
+  .rec-table td:last-child .btn { padding: 4px 6px; font-size: 12px; }
+  .tools input, .tools select { flex: 1 1 140px; min-width: 0; max-width: 100%; }
+}
+@media (max-width: 640px) {
+  .rec-table [data-rm-stream] { font-size: 0; padding: 4px 8px; }
+  .rec-table [data-rm-stream]::after { content: "✕"; font-size: 13px; }
+}
