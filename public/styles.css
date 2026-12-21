@@ -159,13 +159,12 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > *, .col-main > *, .col
 .topbar .btn.topadd:hover:not(:disabled) { background: #e8eef7; }
 
 /* ---------- net worth chart ---------- */
-.nw-chart { margin-top: 12px; }
 .nw-ranges { display: flex; gap: 4px; margin-bottom: 8px; align-items: center; flex-wrap: wrap; }
 .nw-tools { margin-left: auto; display: flex; gap: 10px; font-size: 12.5px; }
 .nw-tools .textbtn { color: var(--ink-2); }
 .nw-tools .textbtn:hover { color: var(--navy); }
-.nw-chart.wide { margin: 0 0 16px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
-.nw-collapsed { display: flex; align-items: center; margin: 0 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+.nw-chart { margin: 0 0 12px; }
+.nw-collapsed { display: flex; margin: 0 0 4px; }
 .rchip { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--rule); background: none; color: var(--ink-2); cursor: pointer; }
 .rchip:hover { color: var(--ink); }
 .rchip.on { background: var(--navy); border-color: var(--navy); color: #fff; }
@@ -310,6 +309,12 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > *, .col-main > *, .col
 .col-side { display: grid; gap: 20px; }
 .side { padding: 16px 18px; }
 .side-title { font-size: 16px; }
+.rpills { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 8px; }
+.rpill { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--rule); background: none; color: var(--ink-2); cursor: pointer; }
+.rpill span { font-weight: 500; color: var(--ink-3); margin-left: 2px; }
+.rpill:hover { color: var(--ink); }
+.rpill.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.rpill.on span { color: rgba(255,255,255,.75); }
 .rline { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
 .rline:last-of-type { border-bottom: 0; }
 .rname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -60,6 +60,8 @@ const aName = (a: { name: string; type: string; subtype: string | null; nickname
   privacy ? GENERIC[a.subtype ?? ''] ?? (a.type === 'credit' ? 'Credit card' : a.type === 'depository' ? 'Bank account' : a.type === 'loan' ? 'Loan' : a.type === 'investment' ? 'Investment account' : 'Account') : a.nickname || a.name;
 const aMask = (a: { mask: string | null }) => (privacy ? '••••' : a.mask ? `••${a.mask}` : '');
 const maskHtml = (a: { mask: string | null }) => (aMask(a) ? ` <span class="muted small">${esc(aMask(a))}</span>` : '');
+// Axis labels: enough digits that neighbouring gridlines never read the same ($1.05M, $1.1M, $1.15M).
+const axisLabel = (n: number) => (privacy ? '$••' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumSignificantDigits: 4 }).format(n));
 const compact = (n: number) => privacy ? '$••' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 }).format(n);
 const monthKey = (d: string) => d.slice(0, 7);
 const monthLabel = (k: string, long = false) => new Date(`${k}-15T12:00:00`).toLocaleDateString('en-US', long ? { month: 'long', year: 'numeric' } : { month: 'short' });
@@ -117,6 +119,7 @@ let recurringCfg: RecurringCfg = { custom: [], dismissed: [] };
 const addOpen: Record<string, boolean> = { bills: false, income: false };
 let editingLimit = '';
 let recentAll = false;
+let recentCat = '';   // category pill picked in Last 48 hours ('' = all)
 let editingManual = 0;
 let editingName = false;
 let acctRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
@@ -398,7 +401,8 @@ function render() {
   renderNetWorthChart();
   main.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
   const rm = document.getElementById('recent-more');
-  if (rm) rm.onclick = () => { recentAll = !recentAll; $('#recent').innerHTML = recentHtml(); render(); };
+  if (rm) rm.onclick = () => { recentAll = !recentAll; render(); };
+  main.querySelectorAll<HTMLButtonElement>('[data-rcat]').forEach((b) => (b.onclick = () => { recentCat = b.dataset.rcat ?? ''; recentAll = false; render(); }));
   renderCalendar();
   renderRecurring('bills');
   renderRecurring('income');
@@ -567,11 +571,11 @@ function overviewHtml() {
   const manualSum = (debt: boolean) => dash.manual.filter((m) => (m.kind === 'loan') === debt).reduce((s, m) => s + m.value, 0);
   const assets = sum(['depository', 'investment', 'other']) + manualSum(false);
   const debts = sum(['credit', 'loan']) + manualSum(true);
-  // Show and Hide sit in the same top-right spot.
-  return `${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart wide"></div>'
-    : '<div class="nw-collapsed"><span class="muted small">Net worth chart</span><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}
-    <div class="overview">
+  // The chart sits in the Net worth column, above the number. Show and Hide share one spot.
+  return `<div class="overview">
       <div class="ov-net">
+        ${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart"></div>'
+          : '<div class="nw-collapsed"><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show</button></span></div>'}
         <div class="muted">Net worth</div>
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
@@ -669,14 +673,14 @@ function renderNetWorthChart() {
   const data = full.slice(-Math.min(full.length, ranges[nwRange] + 1));
   const chips = (Object.keys(ranges) as (keyof typeof ranges)[]).map((r) =>
     `<button class="rchip${r === nwRange ? ' on' : ''}" data-range="${r}" aria-pressed="${r === nwRange}">${r === 'ALL' ? 'All' : r}</button>`).join('')
-    + `<span class="nw-tools"><button class="textbtn" data-nw-view="hidden">Hide chart</button></span>`;
+    + `<span class="nw-tools"><button class="textbtn" data-nw-view="hidden">Hide</button></span>`;
   if (data.length < 2) {
     el.innerHTML = `<div class="nw-ranges">${chips}</div><p class="muted small">Not enough history yet.</p>`;
     el.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
     el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
     return;
   }
-  const W = 1060, H = 210, padL = 52, padR = 6, padT = 8, padB = 20;
+  const W = 360, H = 150, padL = 40, padR = 4, padT = 6, padB = 18;
   // The scale fits only the lines that are on, so a few thousand dollars of change is visible
   // even when a house puts net worth in the hundreds of thousands.
   const shown = NW_SERIES.filter((s) => nwShow[s.key]);
@@ -690,7 +694,7 @@ function renderNetWorthChart() {
   const y = (v: number) => padT + ((H - padT - padB) * (hi - v)) / (hi - lo);
   let grid = '';
   for (let v = lo; v <= hi + 0.001; v += step) {
-    grid += `<line class="gridline${Math.abs(v) < 0.001 ? ' zero' : ''}" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`;
+    grid += `<line class="gridline${Math.abs(v) < 0.001 ? ' zero' : ''}" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${axisLabel(v)}</text>`;
   }
   const fmtD = (d: string, yr = false) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) });
   const xl = `<text x="${padL}" y="${H - 4}">${fmtD(data[0].date)}</text><text x="${W - padR}" y="${H - 4}" text-anchor="end">${fmtD(data[data.length - 1].date)}</text>`;
@@ -1075,8 +1079,17 @@ function recentHtml() {
   const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
   const today = todayIso();
   const yest = iso(new Date(Date.now() - 86_400_000));
-  const list = dash.transactions.filter((t) => t.date === today || t.date === yest)
+  const recent = dash.transactions.filter((t) => t.date === today || t.date === yest)
     .sort((a, b) => b.date.localeCompare(a.date) || Math.abs(b.amount) - Math.abs(a.amount));
+  // Category pills: one per category in the last 48 hours, with counts; click to filter.
+  const counts = new Map<string, number>();
+  for (const t of recent) counts.set(t.pfc_primary ?? '', (counts.get(t.pfc_primary ?? '') ?? 0) + 1);
+  if (recentCat && !counts.has(recentCat)) recentCat = '';
+  const pills = counts.size > 1 ? `<div class="rpills" role="group" aria-label="Filter by category">
+      <button class="rpill${recentCat === '' ? ' on' : ''}" data-rcat="">All <span>${recent.length}</span></button>
+      ${[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => `<button class="rpill${recentCat === c ? ' on' : ''}" data-rcat="${esc(c)}">${esc(titleCase(c || null))} <span>${n}</span></button>`).join('')}
+    </div>` : '';
+  const list = recentCat ? recent.filter((t) => (t.pfc_primary ?? '') === recentCat) : recent;
   const shown = list.slice(0, recentAll ? 999 : 10);
   const rows = shown.map((t) => {
     const inflow = t.amount < 0;
@@ -1087,7 +1100,7 @@ function recentHtml() {
       <span class="rsub muted">${t.date === today ? 'Today' : 'Yesterday'} · ${esc(a ? aName(a) : '')}</span>
     </div>`;
   }).join('');
-  return `<h2 class="side-title">Last 48 hours</h2>
+  return `<h2 class="side-title">Last 48 hours</h2>${pills}
     ${rows || '<p class="muted small" style="margin:0">Nothing has posted in the last two days.</p>'}
     ${list.length > 10 ? `<button class="btn small ghost" id="recent-more" style="margin-top:8px">${recentAll ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}`;
 }
