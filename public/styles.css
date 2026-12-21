@@ -210,6 +210,13 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > * { min-width: 0; }
 .urow-pct { font-weight: 700; font-size: 14px; white-space: nowrap; }
 .urow-sub { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .urow .ubar { height: 8px; }
+.urow-terms { font-size: 12px; }
+.urow-terms strong { color: var(--ink); font-weight: 600; }
+.side-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.side-head .num { font-weight: 700; }
+.lrow { display: flex; align-items: center; gap: 9px; padding: 8px 0; border-top: 1px solid var(--rule); font-size: 14px; }
+.lrow .l1, .lrow .l2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow .l2 strong { color: var(--ink); font-weight: 600; }
 .limit-form { display: flex; gap: 6px; }
 .limit-form input { flex: 1; min-width: 0; }
 .textbtn { font: inherit; background: none; border: 0; padding: 0; color: var(--navy-2); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }

@@ -363,13 +363,13 @@ function render() {
           <section class="sheet" id="monthly"></section>
           <section class="sheet" id="categories"></section>
         </div>
-        <section class="sheet">${creditHtml()}</section>
         ${holdingsHtml()}
         <section class="sheet" id="txns"></section>
       </div>
       <aside class="col-side">
         <section class="sheet side" id="recent">${recentHtml()}</section>
         <section class="sheet side" id="credit">${creditUsageHtml()}</section>
+        <section class="sheet side" id="loans">${loansHtml()}</section>
       </aside>
     </div>`;
 
@@ -724,12 +724,13 @@ function creditUsageHtml() {
       ${p != null ? bar(p) : ''}
       <div class="urow-sub muted small"><span class="num">${money(bal, 'USD', false)} of ${lim ? money(lim, 'USD', false) : '?'}</span>
         <span>${lim ? `${money(Math.max(0, lim - bal), 'USD', false)} available` : 'No limit from bank'}${a.credit_limit == null && !editing ? ` <button class="textbtn" data-edit-limit="${esc(a.account_id)}">${a.limit_override ? 'edit limit' : 'set limit'}</button>` : ''}</span></div>
+      ${cardTermsHtml(a)}
       ${editing
         ? `<form class="limit-form" data-acct="${esc(a.account_id)}"><input type="number" name="limit" min="1" step="1" placeholder="Credit limit" aria-label="Credit limit for ${esc(aName(a))}" value="${a.limit_override ?? ''}" required><button class="btn small primary">Save</button>${a.limit_override ? `<button type="button" class="btn small ghost quiet" data-clear-limit="${esc(a.account_id)}">Clear</button>` : ''}</form>`
         : ''}
     </div>`;
   }).join('');
-  return `<h2 class="side-title">Credit usage</h2>
+  return `<h2 class="side-title">Credit card usage</h2>
     ${pct != null ? `<div class="utotal"><div><span class="big num">${pct}%</span> <span class="u-word u-${usageLevel(pct)}">${usageWord[usageLevel(pct)]}</span></div>
       <div class="muted">${money(used, 'USD', false)} used of ${money(limit, 'USD', false)} total limit, ${money(Math.max(0, limit - used), 'USD', false)} available${known.length < cards.length ? ` (${known.length} of ${cards.length} cards)` : ''}</div>
       ${bar(pct)}</div>` : ''}
@@ -743,6 +744,44 @@ function creditUsageHtml() {
     })()}
     <div class="urows">${rows}</div>
     <p class="muted small" style="margin:10px 0 0">Using under 30% of your limits is generally best for your credit score.</p>`;
+}
+
+const fmtDue = (d: string | null | undefined) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
+
+// One small line per card from Liabilities: interest rate, minimum payment, due date (each may be missing).
+function cardTermsHtml(a: Account) {
+  const l = dash.liabilities.find((x) => x.account_id === a.account_id && x.kind === 'credit');
+  if (!l) return '';
+  const apr = (l.aprs ?? []).find((x: any) => x.apr_type === 'purchase_apr');
+  const bits = [
+    apr ? `<strong class="num">${apr.apr_percentage}% APR</strong>` : '',
+    l.minimum_payment_amount != null && (a.current_balance ?? 0) > 0 ? `${money(l.minimum_payment_amount)} min` : '',
+    l.next_payment_due_date && (a.current_balance ?? 0) > 0 ? `due ${fmtDue(l.next_payment_due_date)}` : '',
+    l.is_overdue ? '<span class="u-word u-high">⚠ Overdue</span>' : '',
+  ].filter(Boolean);
+  return bits.length ? `<div class="urow-terms small muted">${bits.join(' · ')}</div>` : '';
+}
+
+// Loans: connected loan accounts (with Plaid's loan details when the bank shares them) plus ones you entered.
+function loansHtml() {
+  const items = itemById();
+  const connected = dash.accounts.filter((a) => a.type === 'loan');
+  const manual = dash.manual.filter((m) => m.kind === 'loan');
+  const rows = [
+    ...connected.map((a) => {
+      const l = dash.liabilities.find((x) => x.account_id === a.account_id);
+      const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
+      const pay = l?.next_monthly_payment ?? l?.minimum_payment_amount ?? l?.last_payment_amount;
+      const bits = [rate != null ? `<strong class="num">${rate}%</strong>` : '', pay != null ? `${money(pay)}/mo` : '', l?.next_payment_due_date ? `due ${fmtDue(l.next_payment_due_date)}` : ''].filter(Boolean);
+      return `<div class="lrow">${badge(items.get(a.item_id))}<div class="acct-main"><div class="l1">${esc(aName(a))}${maskHtml(a)}</div>
+        <div class="l2 muted small">${bits.join(' · ') || esc(a.subtype ?? 'loan')}</div></div><span class="num">${money(a.current_balance, 'USD', false)}</span></div>`;
+    }),
+    ...manual.map((m) => `<div class="lrow"><span class="micon">${ICONS.loan}</span><div class="acct-main"><div class="l1">${esc(mName(m))}</div>
+        <div class="l2 muted small">Entered by you · ${ago(m.updated_at)}</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>`),
+  ];
+  const total = connected.reduce((t, a) => t + (a.current_balance ?? 0), 0) + manual.reduce((t, m) => t + m.value, 0);
+  return `<div class="side-head"><h2 class="side-title">Loans</h2>${rows.length ? `<span class="num">${money(total, 'USD', false)}</span>` : ''}</div>
+    ${rows.join('') || '<p class="muted small" style="margin:0">No loans yet. Connect your lender with <strong>+ Add bank</strong>, or use <strong>+ Add loan</strong> under Debts to enter one by hand.</p>'}`;
 }
 
 function wireCredit() {
@@ -1085,39 +1124,6 @@ function renderCategories() {
 }
 
 // ---------- cards, holdings ----------
-function creditHtml() {
-  const cards = dash.liabilities.filter((l) => l.kind === 'credit');
-  const loans = dash.liabilities.filter((l) => l.kind !== 'credit');
-  if (!cards.length && !loans.length) {
-    return `<h2>Cards & loans</h2><p class="muted">No credit cards or loans connected yet. Add one to see due dates, minimum payments and APRs.</p>`;
-  }
-  const acct = (id: string) => dash.accounts.find((a) => a.account_id === id);
-  const items = itemById();
-  const fmtDate = (d: string | null) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
-  const nameCell = (a: Account | undefined, fallback: string, flag = '') =>
-    `<td><div class="merchant">${badge(a ? items.get(a.item_id) : undefined)}<span>${esc(a ? aName(a) : fallback)}${a ? maskHtml(a) : ''}${flag}</span></div></td>`;
-  const cardRows = cards.map((c) => {
-    const a = acct(c.account_id);
-    const purchase = (c.aprs ?? []).find((x: any) => x.apr_type === 'purchase_apr');
-    const util = a?.credit_limit && a.current_balance != null ? Math.round((a.current_balance / a.credit_limit) * 100) : null;
-    return `<tr>${nameCell(a, 'Card', c.is_overdue ? ' <span class="pill alert">⚠ Overdue</span>' : '')}
-      <td class="r num">${money(a?.current_balance)}${util != null ? `<div class="muted small">${util}% of limit</div>` : ''}</td>
-      <td class="r num">${money(c.minimum_payment_amount)}</td>
-      <td class="r">${fmtDate(c.next_payment_due_date)}</td>
-      <td class="r num">${purchase ? `${purchase.apr_percentage}%` : '—'}</td></tr>`;
-  });
-  const loanRows = loans.map((l) => {
-    const a = acct(l.account_id);
-    const rate = l.interest_rate_percentage ?? l.interest_rate?.percentage;
-    return `<tr>${nameCell(a, titleCase(l.kind))}<td class="r num">${money(a?.current_balance)}</td>
-      <td class="r num">${money(l.minimum_payment_amount ?? l.next_monthly_payment ?? null)}</td>
-      <td class="r">${fmtDate(l.next_payment_due_date ?? null)}</td><td class="r num">${rate != null ? `${rate}%` : '—'}</td></tr>`;
-  });
-  return `<h2 style="margin-bottom:12px">Cards & loans</h2><div class="table-wrap"><table>
-    <thead><tr><th>Account</th><th class="r">Balance</th><th class="r">Minimum</th><th class="r">Due</th><th class="r">APR</th></tr></thead>
-    <tbody>${cardRows.join('')}${loanRows.join('')}</tbody></table></div>`;
-}
-
 function holdingsHtml() {
   if (!dash.holdings.length) return '';
   const rows = dash.holdings.map((h) => {
