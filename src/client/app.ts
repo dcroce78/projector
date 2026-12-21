@@ -43,7 +43,7 @@ type RecurringCfg = {
   custom: { id: number; label: string; amount: number; cadence: string; anchor_date: string }[];
   dismissed: { stream_key: string; label: string | null }[];
 };
-type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan' | 'metal' | 'crypto'; name: string; value: number; loan_kind: string | null;
+type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan' | 'metal' | 'crypto' | 'collectible'; name: string; value: number; loan_kind: string | null;
   quantity: number | null; unit: string | null; unit_price: number | null; symbol: string | null; updated_at: string };
 type Snapshot = { account_id: string; date: string; balance: number | null };
 type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[] };
@@ -525,6 +525,7 @@ const ICONS: Record<Manual['kind'], string> = {
   other: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8 12 4l8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg>',
   loan: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v11H4zM4 11h16M8 15h3"/></svg>',
   metal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19l2-5h6l2 5zM11 19l2-5h6l2 5zM7 14l2-5h6l2 5"/></svg>',
+  collectible: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.4l-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/></svg>',
   crypto: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10 7.5v9M12.5 7.5v1M12.5 15.5v1M9 8.5h4.2a1.9 1.9 0 0 1 0 3.8H9h4.6a1.9 1.9 0 0 1 0 3.8H9"/></svg>',
 };
 // Loan categories: guessed from the bank's subtype and the loan's name, changeable by you.
@@ -552,7 +553,7 @@ const manualLoanKind = (m: Manual): LoanKind => (m.loan_kind as LoanKind) || gue
 const loanKindSelect = (attr: string, id: string | number, cur: LoanKind) =>
   `<select class="kindsel" ${attr}="${esc(String(id))}" aria-label="Loan type">${(Object.keys(LOAN_KIND_LABEL) as LoanKind[]).map((k) => `<option value="${k}"${k === cur ? ' selected' : ''}>${LOAN_KIND_LABEL[k]}</option>`).join('')}</select>`;
 
-const KIND_LABEL: Record<Manual['kind'], string> = { home: 'Home', car: 'Vehicle', other: 'Other asset', loan: 'Loan or mortgage', metal: 'Precious metal', crypto: 'Crypto' };
+const KIND_LABEL: Record<Manual['kind'], string> = { home: 'Home', car: 'Vehicle', other: 'Other asset', loan: 'Loan or mortgage', metal: 'Precious metal', crypto: 'Crypto', collectible: 'Collectible' };
 // Metals and crypto are priced: value = amount × price per unit (entered by you for now).
 const isPriced = (m: Manual) => m.kind === 'metal' || m.kind === 'crypto';
 const UNIT_LABEL: Record<string, string> = { oz: 'oz', g: 'g', kg: 'kg', coin: '' };
@@ -565,8 +566,7 @@ function amountText(m: Manual) {
 const priceText = (m: Manual) => (m.kind === 'crypto' ? money(m.unit_price) : `${money(m.unit_price)}/${UNIT_LABEL[m.unit ?? 'oz']}`);
 const ASSET_MANUAL_GROUPS: [string, string, Manual['kind'][]][] = [
   ['property', 'Property & vehicles', ['home', 'car', 'other']],
-  ['metal', 'Precious metals', ['metal']],
-  ['crypto', 'Crypto', ['crypto']],
+  ['alt', 'Alternative investments', ['metal', 'crypto', 'collectible']],
 ];
 
 const mName = (m: Manual) => (privacy ? KIND_LABEL[m.kind] : m.name);
@@ -613,7 +613,7 @@ function columnHtml(title: string, groups: [string, string][], visible: Account[
     return `<div class="acct-group"><h4><span>${label}</span><span class="num">${money(list.reduce((t, m) => t + m.value, 0), 'USD', false)}</span></h4>
       ${list.map(manualRow).join('')}</div>`;
   }).join('');
-  const kinds = isDebt ? (['loan'] as const) : (['home', 'car', 'metal', 'crypto', 'other'] as const);
+  const kinds = isDebt ? (['loan'] as const) : (['home', 'car', 'metal', 'crypto', 'collectible', 'other'] as const);
   const col = isDebt ? 'debt' : 'asset';
   const form = addManualOpen === col ? `<form class="manual-add" data-col="${col}" autocomplete="off">
       ${kinds.length > 1 ? `<div class="kinds" role="radiogroup" aria-label="What is it?">${kinds.map((k, i) => `<label class="kind"><input type="radio" name="kind" value="${k}"${i === 0 ? ' checked' : ''}><span>${ICONS[k]}${KIND_LABEL[k]}</span></label>`).join('')}</div>`
@@ -697,7 +697,7 @@ function wireManual(root: HTMLElement) {
   root.querySelectorAll<HTMLFormElement>('.manual-add').forEach((form) => {
     const name = form.querySelector<HTMLInputElement>('input[name="name"]');
     const hints: Record<string, string> = { home: 'Name, e.g. 12 Oak St', car: 'Name, e.g. 2019 Civic', other: 'Name, e.g. Art collection',
-      metal: 'Name (optional), e.g. Gold coins', crypto: 'Name (optional), e.g. Cold wallet', loan: 'Name, e.g. Home mortgage' };
+      metal: 'Name (optional), e.g. Gold coins', crypto: 'Name (optional), e.g. Cold wallet', collectible: 'Name, e.g. Graded card collection', loan: 'Name, e.g. Home mortgage' };
     const sync = () => { const k = form.querySelector<HTMLInputElement>('input[name="kind"]:checked')?.value ?? form.querySelector<HTMLInputElement>('input[name="kind"]')?.value ?? ''; if (name && hints[k]) name.placeholder = hints[k]; };
     form.querySelectorAll<HTMLInputElement>('input[name="kind"]').forEach((r) => r.addEventListener('change', sync));
     sync();

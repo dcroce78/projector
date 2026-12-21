@@ -293,7 +293,7 @@ app.patch('/api/accounts/:id', (req, res) => {
 
 const LOAN_KINDS = new Set(['mortgage', 'auto', 'student', 'personal', 'heloc', 'other']);
 
-const MANUAL_KINDS = new Set(['home', 'car', 'other', 'loan', 'metal', 'crypto']);
+const MANUAL_KINDS = new Set(['home', 'car', 'other', 'loan', 'metal', 'crypto', 'collectible']);
 const UNITS = new Set(['oz', 'g', 'kg', 'coin']);
 type ManualIn = { kind?: string; name?: string; value?: number; loan_kind?: string | null; quantity?: number | null; unit?: string | null; unit_price?: number | null; symbol?: string | null };
 
