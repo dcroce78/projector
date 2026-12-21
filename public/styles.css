@@ -547,3 +547,8 @@ th.sorted .sortarrow { color: var(--navy); }
 .manual-add .manual-add-row select { flex: 0 0 auto; }
 .kinds { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
 .item-form label { display: inline-flex; align-items: center; gap: 6px; }
+/* metal / crypto rows wrap instead of running off the side of the narrow Assets column */
+.manual-add .manual-add-row { flex-wrap: wrap; }
+.manual-add .manual-add-row > input, .manual-add .manual-add-row > select { flex: 1 1 110px; min-width: 0; max-width: 100%; }
+.manual-add .f-crypto input[name="coin"] { flex: 0 1 90px; }
+.manual-add .manual-add-row > .btn { flex: 0 0 auto; }
