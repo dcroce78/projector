@@ -430,10 +430,8 @@ function overviewTabHtml() {
   return `<div class="layout">
       <div class="col-main">
         <section class="sheet" id="overview">${overviewHtml()}</section>
-        <div class="row-2">
-          <section class="sheet" id="upcoming">${upcomingHtml()}</section>
-          <section class="sheet" id="debtfree">${debtFreeCardHtml()}</section>
-        </div>
+        <section class="sheet" id="upcoming">${upcomingHtml()}</section>
+        <section class="sheet" id="debtfree">${debtFreeCardHtml()}</section>
       </div>
       <aside class="col-side">
         <section class="sheet side" id="recent">${recentHtml()}</section>

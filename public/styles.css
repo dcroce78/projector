@@ -728,3 +728,10 @@ th.sorted .sortarrow { color: var(--navy); }
 
 .bm-icon { display: none; align-items: center; gap: 5px; color: #fff; font-size: 13px; }
 .bm-icon b { font-weight: 700; }
+
+/* full-width Coming up and Debt plan on Overview */
+#upcoming .wk-day { min-height: 110px; }
+#debtfree .goals { grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 760px) { #debtfree .goals { grid-template-columns: 1fr; } }
+#debtfree .goal { background: var(--sheet-2); border-radius: 12px; padding: 14px 16px; }
+#debtfree .ring-bg { stroke: #e2e6ec; }
