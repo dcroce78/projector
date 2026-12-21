@@ -1,0 +1,15 @@
+# Projector: self-hosted personal finance dashboard on your own Plaid account.
+# 1) cp .env.example .env   2) put your Plaid keys in .env   3) docker compose up -d --build
+services:
+  projector:
+    build: .
+    container_name: projector
+    ports:
+      - "${PORT:-9012}:9012"
+    env_file: .env
+    environment:
+      - PORT=9012
+      - DATA_DIR=/app/data
+    volumes:
+      - ./data:/app/data        # SQLite database + encryption key: back this folder up
+    restart: unless-stopped

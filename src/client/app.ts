@@ -1,0 +1,1112 @@
+// Projector dashboard (vanilla TypeScript, bundled by esbuild into public/app.js).
+// Plaid rules followed here: the browser only ever holds the link_token (and the public_token
+// in transit); every Plaid API call happens on the server.
+
+import { detectStreams, project, iso, toDate, CADENCE_DAYS, type Stream, type Cadence } from './recurring.ts';
+
+// ---------- Plaid Link types (the CDN script cannot be bundled) ----------
+type LinkHandler = { open: () => void; exit: (o?: { force?: boolean }) => void; destroy: () => void };
+type LinkMetadata = Record<string, any>;
+declare const Plaid: {
+  create(cfg: {
+    token: string;
+    receivedRedirectUri?: string;
+    onSuccess: (public_token: string, metadata: LinkMetadata) => void;
+    onExit?: (err: LinkMetadata | null, metadata: LinkMetadata) => void;
+    onEvent?: (eventName: string, metadata: LinkMetadata) => void;
+    onLoad?: () => void;
+  }): LinkHandler;
+};
+
+// ---------- data types ----------
+type Item = {
+  item_id: string; institution_id: string | null; institution_name: string | null;
+  institution_logo: string | null; institution_color: string | null; tx_status: string | null;
+  error_code: string | null; error_message: string | null; product_notes: string | null; last_synced_at: string | null;
+};
+type Status = { appName: string; env: string; configured: boolean; syncing: boolean; items: Item[] };
+type Account = {
+  account_id: string; item_id: string; name: string; official_name: string | null; mask: string | null; type: string;
+  subtype: string | null; current_balance: number | null; available_balance: number | null; credit_limit: number | null;
+  currency: string | null; institution_name: string | null;
+  hidden_pref: number | null; txn_count: number; limit_override: number | null;
+};
+type Txn = {
+  transaction_id: string; account_id: string; date: string; amount: number; currency: string | null; name: string | null;
+  merchant_name: string | null; pfc_primary: string | null; pfc_detailed: string | null; pending: number; logo_url: string | null;
+};
+type Liability = { account_id: string; kind: string; [k: string]: any };
+type Holding = { account_id: string; name: string | null; ticker: string | null; type: string | null; quantity: number | null; price: number | null; value: number | null; cost_basis: number | null };
+type RecurringCfg = {
+  custom: { id: number; label: string; amount: number; cadence: string; anchor_date: string }[];
+  dismissed: { stream_key: string; label: string | null }[];
+};
+type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan'; name: string; value: number; updated_at: string };
+type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[] };
+
+// ---------- helpers ----------
+const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+// Privacy mode: every dollar amount renders as $••• (remembered per browser).
+let privacy = localStorage.getItem('projector_privacy') === '1';
+const MASK = '$•••';
+const money = (n: number | null | undefined, cur = 'USD', cents = true) =>
+  privacy && n != null ? MASK :
+  n == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: cur || 'USD', maximumFractionDigits: cents ? 2 : 0, minimumFractionDigits: cents ? 2 : 0 }).format(n);
+// Privacy mode also swaps account names, last-4 digits and your property names for generic labels.
+const GENERIC: Record<string, string> = { checking: 'Checking', savings: 'Savings', 'credit card': 'Credit card', 'money market': 'Money market', cd: 'CD', mortgage: 'Mortgage', student: 'Student loan', auto: 'Auto loan' };
+const aName = (a: { name: string; type: string; subtype: string | null }) =>
+  privacy ? GENERIC[a.subtype ?? ''] ?? (a.type === 'credit' ? 'Credit card' : a.type === 'depository' ? 'Bank account' : a.type === 'loan' ? 'Loan' : a.type === 'investment' ? 'Investment account' : 'Account') : a.name;
+const aMask = (a: { mask: string | null }) => (privacy ? '••••' : a.mask ? `••${a.mask}` : '');
+const maskHtml = (a: { mask: string | null }) => (aMask(a) ? ` <span class="muted small">${esc(aMask(a))}</span>` : '');
+const compact = (n: number) => privacy ? '$••' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 }).format(n);
+const monthKey = (d: string) => d.slice(0, 7);
+const monthLabel = (k: string, long = false) => new Date(`${k}-15T12:00:00`).toLocaleDateString('en-US', long ? { month: 'long', year: 'numeric' } : { month: 'short' });
+const titleCase = (s: string | null) => (s ? s.toLowerCase().replace(/_/g, ' ').replace(/\band\b/g, '&').replace(/^./, (c) => c.toUpperCase()) : 'Uncategorized');
+const ago = (iso: string | null) => {
+  if (!iso) return 'never';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+};
+
+async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const r = await fetch(path, {
+    method: opts.method ?? (opts.body ? 'POST' : 'GET'),
+    headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.message || `Request failed (${r.status})`), { data, status: r.status });
+  return data;
+}
+
+let toastTimer = 0;
+function toast(msg: string, error = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = `toast${error ? ' error' : ''}`;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (t.hidden = true), error ? 7000 : 3500);
+}
+
+const tip = () => $('#tooltip');
+function showTip(e: MouseEvent | FocusEvent, html: string) {
+  const t = tip();
+  t.innerHTML = html;
+  t.hidden = false;
+  const rect = (e.target as Element).getBoundingClientRect();
+  const x = 'clientX' in e && e.clientX ? e.clientX : rect.left + rect.width / 2;
+  const y = 'clientY' in e && e.clientY ? e.clientY : rect.top;
+  t.style.left = `${Math.min(window.innerWidth - t.offsetWidth - 8, Math.max(8, x - t.offsetWidth / 2))}px`;
+  t.style.top = `${Math.max(8, y - t.offsetHeight - 12)}px`;
+}
+const hideTip = () => (tip().hidden = true);
+
+// ---------- state ----------
+let st: Status;
+let dash: Dashboard = { accounts: [], transactions: [], liabilities: [], holdings: [], manual: [] };
+let all: Dashboard = dash; // everything, including hidden accounts (only the Accounts section uses it)
+let showHidden = false;
+let selectedMonth = '';
+let txnLimit = 100;
+let streams: Stream[] = [];   // what's shown: detected minus removed, plus your own
+let detected: Stream[] = [];
+let recurringCfg: RecurringCfg = { custom: [], dismissed: [] };
+const addOpen: Record<string, boolean> = { bills: false, income: false };
+let editingLimit = '';
+let recentAll = false;
+let editingManual = 0;
+let addManualOpen: '' | 'asset' | 'debt' = '';
+let openStream = '';   // recurring item whose payment history is expanded
+let txMonth = iso(new Date()).slice(0, 7);
+let calMonth = iso(new Date()).slice(0, 7);   // month in the middle of the calendar
+let calDay = '';                  // day picked in the calendar ('' = no detail panel)
+let linkHandler: LinkHandler | null = null;
+
+// Spending = posted outflows in real spending categories. Transfers between your own accounts,
+// card payments and income are excluded so a card payment isn't counted twice.
+const NOT_SPENDING = new Set(['INCOME', 'TRANSFER_IN', 'TRANSFER_OUT', 'LOAN_PAYMENTS', 'LOAN_DISBURSEMENTS']);
+const isSpending = (t: Txn) => !t.pending && !NOT_SPENDING.has(t.pfc_primary ?? '');
+
+// ---------- Plaid Link ----------
+async function initLink() {
+  const btn = $<HTMLButtonElement>('#add-bank-btn');
+  btn.disabled = true;
+  linkHandler?.destroy();
+  linkHandler = null;
+  try {
+    const { link_token } = await api<{ link_token: string }>('/api/link/token', { method: 'POST', body: {} });
+    // Kept for the OAuth redirect return (only used if a redirect URI is configured).
+    localStorage.setItem('projector_link_token', link_token);
+    linkHandler = createHandler(link_token);
+  } catch (e) {
+    toast(`Couldn't prepare bank linking: ${(e as Error).message}`, true);
+  }
+}
+
+function createHandler(token: string, receivedRedirectUri?: string, openOnLoad = false): LinkHandler {
+  const handler = Plaid.create({
+    token,
+    receivedRedirectUri,
+    onLoad: () => {
+      document.querySelectorAll<HTMLButtonElement>('[data-add-bank]').forEach((b) => (b.disabled = false));
+      $<HTMLButtonElement>('#add-bank-btn').disabled = false;
+      if (openOnLoad) handler.open(); // OAuth resume opens without waiting for a click
+    },
+    onSuccess: async (public_token, metadata) => {
+      if (location.pathname === '/oauth-return') history.replaceState(null, '', '/');
+      toast(`Connecting ${metadata.institution?.name ?? 'your bank'}… importing transactions`);
+      try {
+        const r = await api('/api/link/exchange', {
+          body: {
+            public_token,
+            metadata: {
+              link_session_id: metadata.link_session_id,
+              institution: metadata.institution,
+              accounts: (metadata.accounts ?? []).map((a: any) => ({ id: a.id, mask: a.mask, subtype: a.subtype, type: a.type, name: a.name })),
+            },
+          },
+        });
+        toast(r.sync?.ok === false ? 'Connected. First import hit a snag; it will retry on Refresh.' : 'Bank account added.');
+      } catch (e: any) {
+        toast(e.message, true);
+      }
+      await refreshAll();
+      initLink(); // fresh link_token for the next connection
+    },
+    onExit: (err, metadata) => {
+      if (location.pathname === '/oauth-return') history.replaceState(null, '', '/');
+      api('/api/link/event', { body: { kind: 'exit', error: err, metadata } }).catch(() => {});
+      // err null = the user just closed Link: nothing to do.
+      if (err) {
+        toast(err.display_message || 'Linking didn’t finish. You can try again.', true);
+        initLink();
+      }
+    },
+    onEvent: (event_name, metadata) => {
+      if (['OPEN', 'SELECT_INSTITUTION', 'OPEN_OAUTH', 'SUBMIT_CREDENTIALS', 'HANDOFF', 'EXIT', 'ERROR', 'FAIL_OAUTH', 'CLOSE_OAUTH'].includes(event_name)) {
+        api('/api/link/event', { body: { kind: 'event', event_name, metadata } }).catch(() => {});
+      }
+    },
+  });
+  return handler;
+}
+
+function openLink() {
+  if (linkHandler) linkHandler.open();
+}
+
+async function reconnect(itemId: string) {
+  try {
+    const { link_token } = await api<{ link_token: string }>('/api/link/token/update', { body: { item_id: itemId } });
+    localStorage.setItem('projector_link_token', link_token);
+    const h = Plaid.create({
+      token: link_token,
+      onLoad: () => h.open(),
+      // Update mode: no new public_token to exchange; the existing connection keeps working.
+      onSuccess: async () => {
+        h.destroy();
+        toast('Reconnected. Syncing…');
+        try {
+          await api(`/api/items/${encodeURIComponent(itemId)}/repaired`, { method: 'POST', body: {} });
+        } catch (e: any) {
+          toast(e.message, true);
+        }
+        refreshAll();
+      },
+      onExit: (err, metadata) => {
+        h.destroy();
+        api('/api/link/event', { body: { kind: 'exit', error: err, metadata } }).catch(() => {});
+        if (err) toast(err.display_message || 'Reconnect didn’t finish.', true);
+      },
+    });
+  } catch (e: any) {
+    toast(e.message, true);
+  }
+}
+
+async function removeItem(itemId: string, name: string) {
+  if (!confirm(`Disconnect ${name}? Its accounts and transactions will be removed from Projector.`)) return;
+  try {
+    await api(`/api/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+    toast(`${name} disconnected.`);
+  } catch (e: any) {
+    toast(e.message, true);
+  }
+  refreshAll();
+}
+
+// ---------- sync ----------
+async function sync() {
+  const btn = $<HTMLButtonElement>('#refresh-btn');
+  btn.disabled = true;
+  $('#sync-status').textContent = 'Syncing…';
+  try {
+    const r = await api('/api/sync', { body: {} });
+    if (r.skipped) toast(`Just synced. Try again in ${r.next_allowed_in_s}s.`);
+    if (!r.skipped) {
+      const failed = (r.results ?? []).filter((x: any) => !x.ok);
+      if (failed.length) toast(`${failed.length} connection(s) need attention.`, true);
+    }
+  } catch (e: any) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+  await refreshAll();
+}
+
+// ---------- rendering ----------
+async function refreshAll() {
+  [st, all, recurringCfg] = await Promise.all([
+    api<Status>('/api/status'),
+    api<Dashboard>('/api/dashboard'),
+    api<RecurringCfg>('/api/recurring'),
+  ]);
+  // Hidden accounts drop out of every total, chart and list except the Accounts section.
+  const visible = new Set(all.accounts.filter((a) => !isHidden(a)).map((a) => a.account_id));
+  dash = {
+    accounts: all.accounts.filter((a) => visible.has(a.account_id)),
+    transactions: all.transactions.filter((t) => visible.has(t.account_id)),
+    liabilities: all.liabilities.filter((l) => visible.has(l.account_id)),
+    holdings: all.holdings.filter((h) => visible.has(h.account_id)),
+    manual: all.manual ?? [],
+  };
+  const dismissed = new Set(recurringCfg.dismissed.map((d) => d.stream_key));
+  detected = detectStreams(dash.transactions);
+  streams = [
+    ...detected.filter((s) => !dismissed.has(s.key)),
+    ...recurringCfg.custom.map((c): Stream => ({
+      key: `custom:${c.id}`, label: c.label, account_id: '', category: null, cadence: c.cadence as Cadence,
+      intervalDays: CADENCE_DAYS[c.cadence as Cadence] ?? 30.4, amount: c.amount, amountVaries: false,
+      lastDate: c.anchor_date, count: 0, logo_url: null, txnIds: [], customId: c.id,
+    })),
+  ];
+  render();
+}
+
+// Hidden = hidden by you, or automatically when it has a $0 balance and no transactions
+// (unless you chose to show it).
+const isAutoHidden = (a: Account) => !a.current_balance && a.txn_count === 0;
+const isHidden = (a: Account) => a.hidden_pref === 1 || (a.hidden_pref == null && isAutoHidden(a));
+
+async function mutate(path: string, method: string, body?: unknown, done?: string) {
+  try {
+    await api(path, { method, body: body ?? {} });
+    if (done) toast(done);
+  } catch (e: any) {
+    toast(e.message, true);
+  }
+  await refreshAll();
+}
+
+// ---------- bank badges ----------
+const itemById = () => new Map(st.items.map((i) => [i.item_id, i]));
+function initials(name: string) {
+  const words = name.replace(/[^A-Za-z0-9 ]/g, '').split(/\s+/).filter(Boolean);
+  const keep = words.filter((w) => !/^(bank|of|the|na|inc|co)$/i.test(w));
+  const src = keep.length ? keep : words;
+  return (src.length === 1 ? src[0].slice(0, 2) : src[0][0] + src[1][0]).toUpperCase();
+}
+function badge(item: Item | undefined, size: 'sm' | 'md' = 'sm') {
+  const name = item?.institution_name ?? 'Bank';
+  if (item?.institution_logo) return `<img class="bank ${size}" src="data:image/png;base64,${esc(item.institution_logo)}" alt="${esc(name)}">`;
+  const color = item?.institution_color && /^#[0-9a-f]{6}$/i.test(item.institution_color) ? item.institution_color : '#3a3a3f';
+  return `<span class="bank ${size}" style="background:${color}" role="img" aria-label="${esc(name)}">${esc(initials(name))}</span>`;
+}
+
+function render() {
+  document.title = st.appName;
+  $('#app-name').textContent = st.appName;
+  const b = $('#env-badge');
+  b.hidden = false;
+  b.textContent = st.env === 'sandbox' ? 'Sandbox: test data' : 'Live';
+  b.className = `badge${st.env === 'production' ? ' live' : ''}`;
+  $('#add-bank-btn').hidden = false;
+  $('#bank-menu').innerHTML = st.items.length ? bankMenuHtml() : '';
+
+  const main = $('#main');
+  if (!st.configured) {
+    $('#refresh-btn').hidden = true;
+    main.innerHTML = setupHtml();
+    return;
+  }
+  $('#refresh-btn').hidden = st.items.length === 0;
+  const last = st.items.map((i) => i.last_synced_at).filter(Boolean).sort()[0] ?? null;
+  $('#sync-status').textContent = st.items.length ? `Updated ${ago(last)}` : '';
+
+  if (st.items.length === 0) {
+    main.innerHTML = onboardingHtml();
+    wireAddBank(main);
+    return;
+  }
+
+  // Desktop: main column + a sidebar with the last 48 hours. Narrow screens: one column,
+  // with the sidebar slotted right after net worth.
+  main.innerHTML = `
+    ${brokenHtml()}
+    <div class="layout">
+      <div class="col-main">
+        <section class="sheet" id="overview">${overviewHtml()}</section>
+        <section class="sheet" id="calendar" aria-label="Bill calendar"></section>
+        <section class="sheet" id="income"></section>
+        <section class="sheet" id="bills"></section>
+        <div class="row-2">
+          <section class="sheet" id="monthly"></section>
+          <section class="sheet" id="categories"></section>
+        </div>
+        <section class="sheet">${creditHtml()}</section>
+        ${holdingsHtml()}
+        <section class="sheet" id="txns"></section>
+      </div>
+      <aside class="col-side">
+        <section class="sheet side" id="recent">${recentHtml()}</section>
+        <section class="sheet side" id="credit">${creditUsageHtml()}</section>
+      </aside>
+    </div>`;
+
+  main.querySelectorAll<HTMLButtonElement>('[data-hide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.hide!)}`, 'PATCH', { hidden: true })));
+  main.querySelectorAll<HTMLButtonElement>('[data-unhide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.unhide!)}`, 'PATCH', { hidden: false })));
+  const sh = document.getElementById('toggle-hidden');
+  if (sh) sh.onclick = () => { showHidden = !showHidden; render(); };
+  main.querySelectorAll<HTMLButtonElement>('[data-reconnect]').forEach((x) => (x.onclick = () => reconnect(x.dataset.reconnect!)));
+  main.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((x) => (x.onclick = () => removeItem(x.dataset.remove!, x.dataset.name!)));
+  wireAddBank(main);
+  const menu = $('#bank-menu');
+  menu.querySelectorAll<HTMLButtonElement>('[data-reconnect]').forEach((x) => (x.onclick = () => reconnect(x.dataset.reconnect!)));
+  menu.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((x) => (x.onclick = () => removeItem(x.dataset.remove!, x.dataset.name!)));
+  wireCredit();
+  wireManual(main);
+  const rm = document.getElementById('recent-more');
+  if (rm) rm.onclick = () => { recentAll = !recentAll; $('#recent').innerHTML = recentHtml(); render(); };
+  renderCalendar();
+  renderRecurring('bills');
+  renderRecurring('income');
+  renderMonthly();
+  renderCategories();
+  renderTxns();
+}
+
+function wireAddBank(root: ParentNode) {
+  root.querySelectorAll<HTMLButtonElement>('[data-add-bank]').forEach((x) => {
+    x.disabled = !linkHandler;
+    x.onclick = openLink;
+  });
+}
+
+function setupHtml() {
+  return `<section class="sheet setup">
+    <h1 style="font-size:34px;margin-bottom:10px">Connect your Plaid account</h1>
+    <p class="muted">Projector runs on <em>your</em> Plaid developer account, so your bank data only ever goes between your bank, Plaid and this server.</p>
+    <ol>
+      <li>Sign up or log in at <a href="https://dashboard.plaid.com/overview" target="_blank" rel="noopener">dashboard.plaid.com</a> and request <strong>Production</strong> access.</li>
+      <li>Open <a href="https://dashboard.plaid.com/developers/keys" target="_blank" rel="noopener">Developers → Keys</a> and copy your <strong>client_id</strong> and <strong>Production secret</strong>.</li>
+      <li>On the server, put them in the <code>.env</code> file next to <code>docker-compose.yml</code> as <code>PLAID_CLIENT_ID</code> and <code>PLAID_SECRET</code>, with <code>PLAID_ENV=production</code>.</li>
+      <li>Restart the app (<code>docker compose up -d --force-recreate</code>) and reload this page.</li>
+    </ol>
+    <p class="muted small">Keys stay on the server. Never paste them into a chat, an email or the browser.</p>
+  </section>`;
+}
+
+function onboardingHtml() {
+  const sandbox = st.env === 'sandbox';
+  return `<section class="sheet hero">
+    <h1>Last month, this month, next month.</h1>
+    <p>Add a bank account and Projector shows your net worth, today’s spending and the bills coming up.</p>
+    <button class="btn primary big" data-add-bank disabled>Add a bank account</button>
+    ${sandbox ? `<p class="muted small" style="margin-top:14px">Sandbox: pick any test bank (e.g. First Platypus Bank) and sign in with <code>user_good</code> / <code>pass_good</code>.</p>` : ''}
+    <ul class="trust">
+      <li>Your bank password goes to Plaid and your bank, never to Projector</li>
+      <li>Read-only access: nothing here can move money</li>
+      <li>Access tokens are encrypted on this server</li>
+      <li>Disconnect a bank anytime</li>
+    </ul>
+  </section>`;
+}
+
+// Only a broken connection earns space at the top.
+function brokenHtml() {
+  const broken = st.items.filter((i) => i.error_code);
+  if (!broken.length) return '';
+  return broken.map((i) => `<div class="alert">${badge(i)}<span><strong>${esc(i.institution_name ?? 'A bank')}</strong> stopped updating. ${esc(i.error_message || 'Sign in again to reconnect it.')}</span>
+    <button class="btn small primary" data-reconnect="${esc(i.item_id)}">Reconnect</button></div>`).join('');
+}
+
+// ---------- net worth ----------
+const ASSET_GROUPS: [string, string][] = [['depository', 'Cash'], ['investment', 'Investments'], ['other', 'Other assets']];
+const DEBT_GROUPS: [string, string][] = [['credit', 'Credit cards'], ['loan', 'Loans']];
+const groupOf = (a: Account) => (['depository', 'investment', 'credit', 'loan'].includes(a.type) ? a.type : 'other');
+
+function accountRow(a: Account, hidden: boolean) {
+  const extra =
+    a.type === 'depository' && a.available_balance != null && a.available_balance !== a.current_balance ? `${money(a.available_balance)} available`
+    : a.type === 'credit' && limitOf(a) ? `of ${money(limitOf(a), 'USD', false)} limit` : '';
+  const why = hidden ? (a.hidden_pref === 1 ? 'Hidden by you' : 'Hidden: $0, no activity') : (a.type === 'credit' ? '' : (a.subtype ?? ''));
+  const line2 = [why, extra].filter(Boolean).join(' · ');
+  return `<div class="acct${hidden ? ' is-hidden' : ''}">
+    ${badge(itemById().get(a.item_id))}
+    <div class="acct-main"><div class="l1" title="${esc(aName(a))}">${esc(aName(a))}${maskHtml(a)}</div>
+      ${line2 ? `<div class="l2 muted small">${line2}</div>` : ''}</div>
+    <div class="num acct-bal">${money(a.current_balance, a.currency ?? 'USD')}</div>
+    ${hidden
+      ? `<button class="btn small ghost" data-unhide="${esc(a.account_id)}" aria-label="Unhide ${esc(aName(a))}" title="Count this account in totals again">Unhide</button>`
+      : `<button class="btn small ghost acct-hide" data-hide="${esc(a.account_id)}" aria-label="Hide ${esc(aName(a))}" title="Leaves this account and its transactions out of every total and chart">Hide</button>`}
+  </div>`;
+}
+
+// Icons for things you track by hand (simple line drawings, inherit text color).
+const ICONS: Record<Manual['kind'], string> = {
+  home: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M10 20v-5.5h4V20"/></svg>',
+  car: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16.5V12l2-5h12l2 5v4.5M4 16.5h16M4 16.5V19h3v-2.5M17 16.5V19h3v-2.5M4 12h16"/><circle cx="7.5" cy="14.2" r=".9"/><circle cx="16.5" cy="14.2" r=".9"/></svg>',
+  other: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8 12 4l8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg>',
+  loan: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v11H4zM4 11h16M8 15h3"/></svg>',
+};
+const KIND_LABEL: Record<Manual['kind'], string> = { home: 'Home', car: 'Vehicle', other: 'Other asset', loan: 'Loan or mortgage' };
+
+const mName = (m: Manual) => (privacy ? KIND_LABEL[m.kind] : m.name);
+
+function manualRow(m: Manual) {
+  if (editingManual === m.id) {
+    return `<form class="acct manual-form" data-manual="${m.id}">
+      <span class="micon">${ICONS[m.kind]}</span>
+      <input name="name" value="${esc(m.name)}" aria-label="Name" required maxlength="80">
+      <input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>
+      <button class="btn small primary">Save</button>
+      <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button>
+    </form>`;
+  }
+  return `<div class="acct">
+    <span class="micon">${ICONS[m.kind]}</span>
+    <div class="acct-main"><div class="l1" title="${esc(mName(m))}">${esc(mName(m))}</div><div class="l2 muted small">${KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}</div></div>
+    <div class="num acct-bal">${money(m.value, 'USD', false)}</div>
+    <button class="btn small ghost acct-hide" data-edit-manual="${m.id}" aria-label="Update ${esc(mName(m))}">Update</button>
+  </div>`;
+}
+
+function columnHtml(title: string, groups: [string, string][], visible: Account[], hidden: Account[]) {
+  const sum = (l: Account[]) => l.reduce((s, a) => s + (a.current_balance ?? 0), 0);
+  const isDebt = title === 'Debts';
+  const manual = dash.manual.filter((m) => (m.kind === 'loan') === isDebt);
+  const manualTotal = manual.reduce((s, m) => s + m.value, 0);
+  const total = sum(visible.filter((a) => groups.some(([g]) => g === groupOf(a)))) + manualTotal;
+  const body = groups.map(([g, label]) => {
+    const v = visible.filter((a) => groupOf(a) === g);
+    const h = showHidden ? hidden.filter((a) => groupOf(a) === g) : [];
+    if (!v.length && !h.length) return '';
+    return `<div class="acct-group"><h4><span>${label}</span><span class="num">${money(sum(v), 'USD', false)}</span></h4>
+      ${v.map((a) => accountRow(a, false)).join('')}${h.map((a) => accountRow(a, true)).join('')}</div>`;
+  }).join('') + (manual.length ? `<div class="acct-group"><h4><span>${isDebt ? 'Loans you entered' : 'Property & vehicles'}</span><span class="num">${money(manualTotal, 'USD', false)}</span></h4>
+      ${manual.map(manualRow).join('')}</div>` : '');
+  const kinds = isDebt ? (['loan'] as const) : (['home', 'car', 'other'] as const);
+  const col = isDebt ? 'debt' : 'asset';
+  const form = addManualOpen === col ? `<form class="manual-add" data-col="${col}" autocomplete="off">
+      ${kinds.length > 1 ? `<div class="kinds" role="radiogroup" aria-label="What is it?">${kinds.map((k, i) => `<label class="kind"><input type="radio" name="kind" value="${k}"${i === 0 ? ' checked' : ''}><span>${ICONS[k]}${KIND_LABEL[k]}</span></label>`).join('')}</div>` : `<input type="hidden" name="kind" value="loan">`}
+      <input name="name" placeholder="${isDebt ? 'Name, e.g. Home mortgage' : 'Name, e.g. 12 Oak St or 2019 Civic'}" aria-label="Name" required maxlength="80">
+      <div class="manual-add-row"><input name="value" type="number" min="0" step="1" placeholder="${isDebt ? 'Amount you still owe' : 'What it’s worth'}" aria-label="Value" required>
+      <button class="btn small primary">Add</button><button type="button" class="btn small ghost quiet" data-cancel-manual>Cancel</button></div>
+      ${isDebt ? '' : '<p class="muted small" style="margin:0">Keep values current yourself. Zillow or Redfin for a home, Kelley Blue Book for a car.</p>'}
+    </form>` : '';
+  return `<div class="ov-col"><div class="ov-head"><span>${title}</span>
+      <button class="textbtn add-mini" data-add-manual="${col}" aria-label="${isDebt ? 'Add a loan' : 'Add a house, car or other asset'}">+ ${isDebt ? 'Add loan' : 'Add'}</button>
+      <span class="num">${money(total, 'USD', false)}</span></div>
+    ${form}
+    ${body || '<p class="muted small">None connected.</p>'}</div>`;
+}
+
+function overviewHtml() {
+  const visible = all.accounts.filter((a) => !isHidden(a));
+  const hidden = all.accounts.filter(isHidden);
+  const sum = (types: string[]) => visible.filter((a) => types.includes(groupOf(a))).reduce((s, a) => s + (a.current_balance ?? 0), 0);
+  const manualSum = (debt: boolean) => dash.manual.filter((m) => (m.kind === 'loan') === debt).reduce((s, m) => s + m.value, 0);
+  const assets = sum(['depository', 'investment', 'other']) + manualSum(false);
+  const debts = sum(['credit', 'loan']) + manualSum(true);
+  return `<div class="overview">
+      <div class="ov-net">
+        <div class="muted">Net worth</div>
+        <div class="big num">${money(assets - debts, 'USD', false)}</div>
+        <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
+        <div class="ov-eq"><span class="muted">Debts</span><span class="num">−${money(debts, 'USD', false)}</span></div>
+        ${hidden.length ? `<button class="btn small ghost" id="toggle-hidden" style="margin-top:14px">${showHidden ? 'Stop showing' : 'View'} ${hidden.length} hidden account${hidden.length > 1 ? 's' : ''}</button>` : ''}
+      </div>
+      ${columnHtml('Assets', ASSET_GROUPS, visible, hidden)}
+      ${columnHtml('Debts', DEBT_GROUPS, visible, hidden)}
+    </div>`;
+}
+
+function wireManual(root: HTMLElement) {
+  root.querySelectorAll<HTMLButtonElement>('[data-add-manual]').forEach((x) => (x.onclick = () => {
+    addManualOpen = addManualOpen === x.dataset.addManual ? '' : (x.dataset.addManual as 'asset' | 'debt');
+    render();
+    root.querySelector<HTMLInputElement>('.manual-add input[name="name"]')?.focus();
+  }));
+  root.querySelectorAll<HTMLButtonElement>('[data-cancel-manual]').forEach((x) => (x.onclick = () => { addManualOpen = ''; render(); }));
+  root.querySelectorAll<HTMLFormElement>('.manual-add').forEach((addForm) => (addForm.onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(addForm);
+    addManualOpen = '';
+    mutate('/api/manual', 'POST', { kind: f.get('kind'), name: String(f.get('name')), value: Number(f.get('value')) }, `Added ${f.get('name')}.`);
+  }));
+  root.querySelectorAll<HTMLButtonElement>('[data-edit-manual]').forEach((x) => (x.onclick = () => { editingManual = Number(x.dataset.editManual); render(); }));
+  root.querySelectorAll<HTMLFormElement>('.manual-form').forEach((f) => (f.onsubmit = (e) => {
+    e.preventDefault();
+    const d = new FormData(f);
+    editingManual = 0;
+    mutate(`/api/manual/${f.dataset.manual}`, 'PATCH', { name: String(d.get('name')), value: Number(d.get('value')) }, 'Updated.');
+  }));
+  root.querySelectorAll<HTMLButtonElement>('[data-del-manual]').forEach((x) => (x.onclick = () => {
+    if (!confirm(`Delete ${x.dataset.name}?`)) return;
+    editingManual = 0;
+    mutate(`/api/manual/${x.dataset.delManual}`, 'DELETE', undefined, `Deleted ${x.dataset.name}.`);
+  }));
+}
+
+// ---------- credit usage ----------
+// The bank's limit when it shares one, otherwise the one you entered.
+const limitOf = (a: Account) => a.credit_limit ?? a.limit_override ?? null;
+const usageLevel = (pct: number) => (pct >= 50 ? 'high' : pct >= 30 ? 'mid' : 'low');
+const usageWord = { low: 'Good', mid: 'Getting high', high: 'High' } as const;
+
+function creditUsageHtml() {
+  const cards = dash.accounts.filter((a) => a.type === 'credit');
+  if (!cards.length) return '';
+  const items = itemById();
+  const known = cards.filter((a) => limitOf(a));
+  const used = known.reduce((s, a) => s + Math.max(0, a.current_balance ?? 0), 0);
+  const limit = known.reduce((s, a) => s + (limitOf(a) ?? 0), 0);
+  const pct = limit ? Math.round((used / limit) * 100) : null;
+  const bar = (p: number) => `<div class="ubar" role="img" aria-label="${p}% used"><i class="u-${usageLevel(p)}" style="width:${Math.min(100, p)}%"></i></div>`;
+  const rows = cards.map((a) => {
+    const lim = limitOf(a);
+    const bal = Math.max(0, a.current_balance ?? 0);
+    const p = lim ? Math.round((bal / lim) * 100) : null;
+    const editing = editingLimit === a.account_id;
+    return `<div class="urow">
+      <div class="urow-top">${badge(items.get(a.item_id))}<span class="urow-title">${esc(aName(a))}${maskHtml(a)}</span>
+        ${p != null ? `<span class="urow-pct num">${p}% <span class="u-word u-${usageLevel(p)}">${usageWord[usageLevel(p)]}</span></span>` : ''}</div>
+      ${p != null ? bar(p) : ''}
+      <div class="urow-sub muted small"><span class="num">${money(bal, 'USD', false)} of ${lim ? money(lim, 'USD', false) : '?'}</span>
+        <span>${lim ? `${money(Math.max(0, lim - bal), 'USD', false)} available` : 'No limit from bank'}${a.credit_limit == null && !editing ? ` <button class="textbtn" data-edit-limit="${esc(a.account_id)}">${a.limit_override ? 'edit limit' : 'set limit'}</button>` : ''}</span></div>
+      ${editing
+        ? `<form class="limit-form" data-acct="${esc(a.account_id)}"><input type="number" name="limit" min="1" step="1" placeholder="Credit limit" aria-label="Credit limit for ${esc(aName(a))}" value="${a.limit_override ?? ''}" required><button class="btn small primary">Save</button>${a.limit_override ? `<button type="button" class="btn small ghost quiet" data-clear-limit="${esc(a.account_id)}">Clear</button>` : ''}</form>`
+        : ''}
+    </div>`;
+  }).join('');
+  return `<h2 class="side-title">Credit usage</h2>
+    ${pct != null ? `<div class="utotal"><div><span class="big num">${pct}%</span> <span class="u-word u-${usageLevel(pct)}">${usageWord[usageLevel(pct)]}</span></div>
+      <div class="muted">${money(used, 'USD', false)} used of ${money(limit, 'USD', false)} total limit, ${money(Math.max(0, limit - used), 'USD', false)} available${known.length < cards.length ? ` (${known.length} of ${cards.length} cards)` : ''}</div>
+      ${bar(pct)}</div>` : ''}
+    ${(() => {
+      const missing = cards.filter((c) => !limitOf(c));
+      const owed = missing.filter((c) => (c.current_balance ?? 0) > 0);
+      if (!missing.length) return '';
+      return owed.length
+        ? `<div class="alert" style="margin:0 0 10px"><span>The total above leaves out <strong>${owed.map((c) => esc(c.name)).join(', ')}</strong> (${money(owed.reduce((t, c) => t + (c.current_balance ?? 0), 0), 'USD', false)} owed) because the bank doesn’t share ${owed.length > 1 ? 'their limits' : 'its limit'}. Set ${owed.length > 1 ? 'them' : 'it'} below for a true number.</span></div>`
+        : `<p class="muted small" style="margin:0 0 6px">${missing.length} card${missing.length > 1 ? 's' : ''} with no limit from the bank ${missing.length > 1 ? 'are' : 'is'} left out of the total.</p>`;
+    })()}
+    <div class="urows">${rows}</div>
+    <p class="muted small" style="margin:10px 0 0">Using under 30% of your limits is generally best for your credit score.</p>`;
+}
+
+function wireCredit() {
+  const el = document.getElementById('credit');
+  if (!el) return;
+  const rerender = () => { el.innerHTML = creditUsageHtml(); wireCredit(); };
+  el.querySelectorAll<HTMLButtonElement>('[data-edit-limit]').forEach((x) => (x.onclick = () => {
+    editingLimit = x.dataset.editLimit!; rerender();
+    el.querySelector<HTMLInputElement>('.limit-form input')?.focus();
+  }));
+  el.querySelectorAll<HTMLButtonElement>('[data-clear-limit]').forEach((x) => (x.onclick = () => {
+    editingLimit = ''; mutate(`/api/accounts/${encodeURIComponent(x.dataset.clearLimit!)}`, 'PATCH', { credit_limit: null }, 'Limit cleared.');
+  }));
+  el.querySelectorAll<HTMLFormElement>('.limit-form').forEach((f) => (f.onsubmit = (e) => {
+    e.preventDefault();
+    const v = Number(new FormData(f).get('limit'));
+    editingLimit = '';
+    mutate(`/api/accounts/${encodeURIComponent(f.dataset.acct!)}`, 'PATCH', { credit_limit: v }, 'Limit saved.');
+  }));
+}
+
+// ---------- today ----------
+function txnLine(t: Txn, accts: Map<string, Account>) {
+  const inflow = t.amount < 0;
+  const a = accts.get(t.account_id);
+  return `<div class="dayline">${t.logo_url ? `<img class="lg" src="${esc(t.logo_url)}" alt="">` : '<span class="lg"></span>'}
+    <span><span class="tl-name">${esc(t.merchant_name ?? t.name ?? '')}${t.pending ? ' <span class="pill">Pending</span>' : ''}</span><span class="tl-sub muted">${esc(titleCase(t.pfc_primary))}, ${esc(a ? aName(a) : '')}</span></span>
+    <span class="num${inflow ? ' in' : ''}">${inflow ? '+' : ''}${money(Math.abs(t.amount))}</span></div>`;
+}
+
+// One compact list for today and yesterday, newest first, each row tagged with its day.
+function recentHtml() {
+  const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
+  const today = todayIso();
+  const yest = iso(new Date(Date.now() - 86_400_000));
+  const list = dash.transactions.filter((t) => t.date === today || t.date === yest)
+    .sort((a, b) => b.date.localeCompare(a.date) || Math.abs(b.amount) - Math.abs(a.amount));
+  const shown = list.slice(0, recentAll ? 999 : 10);
+  const rows = shown.map((t) => {
+    const inflow = t.amount < 0;
+    const a = accts.get(t.account_id);
+    return `<div class="rline">
+      <span class="rname">${esc(privacy ? titleCase(t.pfc_primary) : t.merchant_name ?? t.name ?? '')}${t.pending ? ' <span class="pill">Pending</span>' : ''}</span>
+      <span class="ramt num${inflow ? ' in' : ''}">${inflow ? '+' : ''}${money(Math.abs(t.amount))}</span>
+      <span class="rsub muted">${t.date === today ? 'Today' : 'Yesterday'} · ${esc(a ? aName(a) : '')}</span>
+    </div>`;
+  }).join('');
+  return `<h2 class="side-title">Last 48 hours</h2>
+    ${rows || '<p class="muted small" style="margin:0">Nothing has posted in the last two days.</p>'}
+    ${list.length > 10 ? `<button class="btn small ghost" id="recent-more" style="margin-top:8px">${recentAll ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}`;
+}
+const isSpendingOrPending = (t: Txn) => !NOT_SPENDING.has(t.pfc_primary ?? '');
+
+// ---------- bill calendar ----------
+type BillDay = { paid: { t: Txn; s: Stream }[]; due: Stream[] };
+
+const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const addMonths = (key: string, n: number) => {
+  const [y, m] = key.split('-').map(Number);
+  return ym(new Date(y, m - 1 + n, 1));
+};
+const todayIso = () => iso(new Date());
+
+function billMap(): Map<string, BillDay> {
+  const map = new Map<string, BillDay>();
+  const get = (d: string) => map.get(d) ?? map.set(d, { paid: [], due: [] }).get(d)!;
+  const byId = new Map(dash.transactions.map((t) => [t.transaction_id, t]));
+  for (const s of streams) for (const id of s.txnIds) { const t = byId.get(id); if (t) get(t.date).paid.push({ t, s }); }
+  const [fy, fm] = calMonth.split('-').map(Number);
+  const [ty, tm] = addMonths(calMonth, 1).split('-').map(Number);
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  for (const p of project(streams, new Date(fy, fm - 1, 1), new Date(ty, tm, 0, 23))) {
+    // Detected bills: only future dates are "expected"; past ones show as paid transactions.
+    if (p.stream.customId == null && toDate(p.date) < tomorrow) continue;
+    get(p.date).due.push(p.stream);
+  }
+  return map;
+}
+
+function monthCells(key: string) {
+  const [y, m] = key.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const days = new Date(y, m, 0).getDate();
+  const cells: (string | null)[] = Array(first.getDay()).fill(null);
+  for (let d = 1; d <= days; d++) cells.push(`${key}-${String(d).padStart(2, '0')}`);
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+
+// $1,332 -> $1.3k so it fits a narrow day cell.
+const chipAmt = (n: number) => { if (privacy) return '$••'; const v = Math.abs(n); return v >= 1000 ? `$${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : `$${Math.round(v)}`; };
+
+const DOW = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+function monthHtml(key: string, map: Map<string, BillDay>) {
+  const today = todayIso();
+  let paid = 0, due = 0;
+  for (const [d, v] of map) if (d.startsWith(key)) {
+    paid += v.paid.filter((x) => x.t.amount > 0).reduce((s, x) => s + x.t.amount, 0);
+    due += v.due.filter((s) => s.amount > 0).reduce((s, x) => s + x.amount, 0);
+  }
+  const cells = monthCells(key).map((d) => {
+    if (!d) return '<div class="bd blank" aria-hidden="true"></div>';
+    const info = map.get(d);
+    // Quiet cells: at most three small totals per day (bills paid, bills expected, money in).
+    const paidOut = (info?.paid ?? []).filter((x) => x.t.amount > 0).reduce((t, x) => t + x.t.amount, 0);
+    const dueOut = (info?.due ?? []).filter((x) => x.amount > 0).reduce((t, x) => t + x.amount, 0);
+    const moneyIn = (info?.paid ?? []).filter((x) => x.t.amount < 0).reduce((t, x) => t - x.t.amount, 0)
+      + (info?.due ?? []).filter((x) => x.amount < 0).reduce((t, x) => t - x.amount, 0);
+    const names = [...(info?.paid ?? []).map((x) => x.s.label), ...(info?.due ?? []).map((x) => x.label)];
+    const marks = [
+      paidOut ? `<span class="dv out">−${chipAmt(paidOut)}</span>` : '',
+      dueOut ? `<span class="dv due">~${chipAmt(dueOut)}</span>` : '',
+      moneyIn ? `<span class="dv inc">+${chipAmt(moneyIn)}</span>` : '',
+    ].join('');
+    const aria = `${new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}: ${names.length ? names.join(', ') : 'nothing recurring'}`;
+    return `<button class="bd${d === today ? ' today' : ''}${d === calDay ? ' selected' : ''}${d > today ? ' future' : ''}" data-day="${d}" aria-label="${esc(aria)}"${names.length ? ` title="${esc(names.join(', '))}"` : ''}>
+      <span class="d">${Number(d.slice(8))}</span>${marks}</button>`;
+  }).join('');
+  const sum = [paid ? `${money(paid, 'USD', false)} paid` : '', due ? `~${money(due, 'USD', false)} expected` : ''].filter(Boolean).join(', ') || 'No bills';
+  return `<div class="cal-month"><div class="cal-month-head"><h3>${monthLabel(key, true)}</h3><span class="muted small">${sum}</span></div>
+    <div class="dow">${DOW.map((d) => `<span>${d}</span>`).join('')}</div><div class="grid">${cells}</div></div>`;
+}
+
+function renderCalendar() {
+  const el = $('#calendar');
+  const map = billMap();
+  const isCur = calMonth === ym(new Date());
+  el.innerHTML = `
+    <div class="sheet-head">
+      <h2>Bill calendar</h2>
+      <div class="cal-nav">
+        <button class="btn ghost icon" id="cal-prev" aria-label="Earlier months">‹</button>
+        ${isCur ? '' : '<button class="btn small ghost" id="cal-today">This month</button>'}
+        <button class="btn ghost icon" id="cal-next" aria-label="Later months">›</button>
+      </div>
+    </div>
+    <div class="cal2">${[0, 1].map((n) => monthHtml(addMonths(calMonth, n), map)).join('')}</div>
+    <div class="cal-legend">
+      <span><span class="dv out">−$</span> bill paid</span>
+      <span><span class="dv due">~$</span> bill expected</span>
+      <span><span class="dv inc">+$</span> money in</span>
+      <span>Hover or click a day for names</span>
+    </div>
+    <div class="daypanel" id="daypanel"></div>`;
+  const go = (k: string) => { calMonth = k; renderCalendar(); };
+  $('#cal-prev').onclick = () => go(addMonths(calMonth, -1));
+  $('#cal-next').onclick = () => go(addMonths(calMonth, 1));
+  const td = document.getElementById('cal-today');
+  if (td) td.onclick = () => { calDay = ''; go(ym(new Date())); };
+  el.querySelectorAll<HTMLButtonElement>('.bd[data-day]').forEach((x) => (x.onclick = () => { calDay = calDay === x.dataset.day ? '' : x.dataset.day!; renderCalendar(); }));
+  // The detail panel only appears after you click a day; click it again to close.
+  if (!calDay) { $('#daypanel').hidden = true; return; }
+  $('#daypanel').hidden = false;
+  const info = map.get(calDay);
+  const title = new Date(calDay + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const lines = [
+    ...(info?.paid ?? []).map(({ t, s }) => `<div class="dayline"><span class="lg"></span><span>${esc(s.label)} <span class="muted small">paid, ${s.cadence}</span></span>
+      <span class="num${t.amount < 0 ? ' in' : ''}">${t.amount < 0 ? '+' : ''}${money(Math.abs(t.amount))}</span></div>`),
+    ...(info?.due ?? []).map((s) => `<div class="dayline due"><span class="lg"></span><span>${esc(s.label)} <span class="muted small">expected, ${s.cadence}${s.customId != null ? ', added by you' : ''}</span></span>
+      <span class="num${s.amount < 0 ? ' in' : ''}">${s.amount < 0 ? '+' : ''}~${money(Math.abs(s.amount))}</span></div>`),
+  ];
+  $('#daypanel').innerHTML = `<h3>${title}</h3>${lines.join('') || '<p class="muted small" style="margin:0">No recurring bills on this day.</p>'}`;
+}
+
+// ---------- recurring bills ----------
+function nextDates() {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const horizon = new Date();
+  horizon.setDate(horizon.getDate() + 400);
+  const next = new Map<string, string>();
+  for (const p of project(streams, tomorrow, horizon)) if (!next.has(p.stream.key)) next.set(p.stream.key, p.date);
+  return next;
+}
+
+const howOften = (c: Cadence) =>
+  ({ weekly: 'Weekly', biweekly: 'Every 2 weeks', semimonthly: 'Twice a month', monthly: 'Monthly', quarterly: 'Every 3 months', yearly: 'Yearly' })[c];
+
+// Two separate sections: bills (money out) and income (money in), each with its own add form.
+function renderRecurring(kind: 'bills' | 'income') {
+  const el = $(`#${kind}`);
+  const isIncome = kind === 'income';
+  const next = nextDates();
+  const fmt = (d?: string) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
+  const list = streams.filter((s) => (isIncome ? s.amount < 0 : s.amount > 0))
+    .sort((a, b) => (next.get(a.key) ?? 'z').localeCompare(next.get(b.key) ?? 'z'));
+  const perMonth = list.reduce((t, s) => t + Math.abs(s.amount) * (30.4 / s.intervalDays), 0);
+  const dismissed = recurringCfg.dismissed.filter((d) => d.stream_key.endsWith(isIncome ? '|in' : '|out'));
+  const byId = new Map(all.transactions.map((t) => [t.transaction_id, t]));
+  const acctName = new Map(all.accounts.map((a) => [a.account_id, `${aName(a)} ${aMask(a)}`.trim()]));
+  const history = (s: Stream) => {
+    const txns = s.txnIds.map((id) => byId.get(id)).filter((t): t is Txn => !!t).sort((a, b) => b.date.localeCompare(a.date));
+    if (!txns.length) return `<p class="muted small" style="margin:0">You added this one, so there’s no payment history from your bank.</p>`;
+    return `<table class="hist"><thead><tr><th>Date</th><th>As your bank describes it</th><th>Category</th><th>Paid from</th><th class="r">Amount</th></tr></thead><tbody>
+      ${txns.map((t) => `<tr><td class="num">${new Date(t.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</td>
+        <td>${esc(t.name ?? '')}${t.merchant_name && t.merchant_name !== t.name ? ` <span class="muted small">(${esc(t.merchant_name)})</span>` : ''}</td>
+        <td class="muted small">${esc(titleCase(t.pfc_detailed?.replace(`${t.pfc_primary}_`, '') ?? t.pfc_primary))}</td>
+        <td class="muted small">${esc(acctName.get(t.account_id) ?? '')}</td>
+        <td class="r num${t.amount < 0 ? ' in' : ''}">${t.amount < 0 ? '+' : ''}${money(Math.abs(t.amount))}</td></tr>`).join('')}
+      </tbody></table>`;
+  };
+  const row = (s: Stream) => `<tr class="rec-row${openStream === s.key ? ' open' : ''}">
+    <td><button class="textbtn rec-toggle" data-open-stream="${esc(s.key)}" aria-expanded="${openStream === s.key}">${esc(s.label)}</button></td>
+    <td>${howOften(s.cadence)}</td>
+    <td class="r num${isIncome ? ' in' : ''}">${isIncome ? '+' : ''}${s.amountVaries ? '~' : ''}${money(Math.abs(s.amount))}</td>
+    <td class="r">${fmt(next.get(s.key))}</td>
+    <td class="muted small">${s.customId != null ? 'Added by you' : `Found in history, ${s.count}×`}</td>
+    <td class="r"><button class="btn small ghost quiet" data-rm-stream="${esc(s.key)}" data-label="${esc(s.label)}" aria-label="Remove ${esc(s.label)}">Remove</button></td></tr>
+    ${openStream === s.key ? `<tr class="rec-detail"><td colspan="6">${history(s)}</td></tr>` : ''}`;
+  el.innerHTML = `
+    <div class="rec-head ${kind}">
+      <div><h2>${isIncome ? 'Recurring income' : 'Recurring bills'}</h2>
+        <span class="muted small">${isIncome ? 'Paychecks, rent and other regular deposits' : 'Subscriptions, utilities, loans and other regular charges'}. Click a name to see every payment.</span></div>
+      <div class="rec-total"><span class="num${isIncome ? ' in' : ''}">${isIncome ? '+' : ''}${money(perMonth, 'USD', false)}</span><span class="muted small">a month</span></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>${isIncome ? 'From' : 'Bill'}</th><th>How often</th><th class="r">Amount</th><th class="r">Next</th><th>Source</th><th></th></tr></thead>
+      <tbody>${list.map(row).join('') || `<tr><td colspan="6" class="muted">${isIncome ? 'No regular deposits found yet. Paychecks and rent show up after a couple of months of history, or add one below.' : 'No recurring bills found yet. Add one below.'}</td></tr>`}</tbody>
+    </table></div>
+    <details class="add-wrap"${addOpen[kind] ? ' open' : ''}>
+    <summary class="btn small ghost">+ ${isIncome ? 'Add income' : 'Add a bill'}</summary>
+    <form class="add-bill" autocomplete="off">
+      <input name="label" placeholder="${isIncome ? 'From, e.g. Paycheck or Rent' : 'Bill name, e.g. Netflix'}" aria-label="Name" required maxlength="80" />
+      <input name="amount" type="number" step="0.01" min="0.01" placeholder="Amount" aria-label="Amount" required />
+      <select name="cadence" aria-label="How often">
+        <option value="monthly">Monthly</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option>
+        <option value="semimonthly">Twice a month</option><option value="quarterly">Every 3 months</option><option value="yearly">Yearly</option>
+      </select>
+      <input name="anchor_date" type="date" aria-label="Next date" required value="${todayIso()}" />
+      <button class="btn primary small" type="submit">${isIncome ? 'Add income' : 'Add bill'}</button>
+    </form></details>
+    ${dismissed.length ? `<details class="removed"><summary class="muted small">Removed (${dismissed.length}): put any back</summary>
+      ${dismissed.map((d) => `<div class="removed-row"><span>${esc(d.label || d.stream_key)}</span><button class="btn small ghost" data-restore="${esc(d.stream_key)}">Put back</button></div>`).join('')}</details>` : ''}
+    ${isIncome ? '' : '<p class="muted small" style="margin:10px 0 0">Found in history = an estimate from the same merchant, a similar amount and regular timing. Remove anything that isn’t really recurring.</p>'}`;
+
+  el.querySelectorAll<HTMLButtonElement>('[data-open-stream]').forEach((x) => (x.onclick = () => {
+    openStream = openStream === x.dataset.openStream ? '' : x.dataset.openStream!;
+    renderRecurring('bills'); renderRecurring('income');
+  }));
+  el.querySelectorAll<HTMLButtonElement>('[data-rm-stream]').forEach((x) => (x.onclick = () => {
+    const key = x.dataset.rmStream!;
+    if (key.startsWith('custom:')) {
+      if (!confirm(`Delete ${x.dataset.label}? You added this one yourself, so it can't be put back (you can add it again).`)) return;
+      mutate(`/api/recurring/custom/${key.slice(7)}`, 'DELETE', undefined, `Deleted ${x.dataset.label}.`);
+    } else mutate('/api/recurring/dismissed', 'POST', { stream_key: key, label: x.dataset.label }, `Removed ${x.dataset.label}.`);
+  }));
+  $<HTMLDetailsElement>('.add-wrap', el).ontoggle = (e) => { addOpen[kind] = (e.target as HTMLDetailsElement).open; };
+  el.querySelectorAll<HTMLButtonElement>('[data-restore]').forEach((x) => (x.onclick = () => mutate('/api/recurring/dismissed', 'DELETE', { stream_key: x.dataset.restore })));
+  $<HTMLFormElement>('form', el).onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target as HTMLFormElement);
+    const amt = Number(f.get('amount'));
+    mutate('/api/recurring/custom', 'POST', {
+      label: String(f.get('label')), amount: isIncome ? -amt : amt,
+      cadence: String(f.get('cadence')), anchor_date: String(f.get('anchor_date')),
+    }, `Added ${f.get('label')}.`);
+  };
+}
+
+// ---------- spending charts ----------
+function monthlySpending() {
+  const by = new Map<string, number>();
+  for (const t of dash.transactions) if (isSpending(t)) by.set(monthKey(t.date), (by.get(monthKey(t.date)) ?? 0) + t.amount);
+  const out: { key: string; total: number }[] = [];
+  const cur = ym(new Date());
+  for (let i = 11; i >= 0; i--) {
+    const key = addMonths(cur, -i);
+    out.push({ key, total: Math.max(0, by.get(key) ?? 0) });
+  }
+  const firstTx = dash.transactions.length ? monthKey(dash.transactions[dash.transactions.length - 1].date) : cur;
+  return out.filter((m) => m.key >= firstTx);
+}
+
+function renderMonthly() {
+  const el = $('#monthly');
+  const data = monthlySpending();
+  if (!selectedMonth || !data.some((d) => d.key === selectedMonth)) selectedMonth = data[data.length - 1].key;
+  const W = 640, H = 220, padL = 46, padB = 22, padT = 10;
+  const max = Math.max(1, ...data.map((d) => d.total));
+  const step = niceStep(max);
+  const top = Math.ceil(max / step) * step;
+  const bw = (W - padL) / Math.max(data.length, 6);
+  const y = (v: number) => padT + (H - padT - padB) * (1 - v / top);
+  let grid = '';
+  for (let v = 0; v <= top + 0.001; v += step) grid += `<line class="gridline" x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`;
+  const bars = data.map((d, i) => {
+    const w = Math.min(bw * 0.62, 44);
+    const x = padL + i * bw + (bw - w) / 2;
+    const h = Math.max(0, y(0) - y(d.total));
+    const r = Math.min(4, w / 2, h);
+    const path = h <= 0 ? '' : `M${x},${y(0)} V${y(0) - h + r} Q${x},${y(0) - h} ${x + r},${y(0) - h} H${x + w - r} Q${x + w},${y(0) - h} ${x + w},${y(0) - h + r} V${y(0)} Z`;
+    return `<g><rect class="bar-hit" x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padT - padB}" data-i="${i}" tabindex="0" role="button" aria-label="${monthLabel(d.key, true)}: ${money(d.total)}"/>
+      <path class="bar${d.key === selectedMonth ? '' : ' dim'}" d="${path}"/>
+      <text x="${padL + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${monthLabel(d.key)}</text></g>`;
+  });
+  el.innerHTML = `<div class="sheet-head"><h2>Spending by month</h2><span class="muted small">Pick a month to see where it went</span></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Spending per month">${grid}${bars.join('')}</svg>
+    <p class="muted small" style="margin:8px 0 0">Leaves out transfers between your accounts, card payments and income, so a card payment isn’t counted twice. Pending charges count once they post.</p>`;
+  el.querySelectorAll<SVGRectElement>('.bar-hit').forEach((r) => {
+    const d = data[Number(r.dataset.i)];
+    const html = `<strong>${monthLabel(d.key, true)}</strong><br>${money(d.total)}`;
+    r.addEventListener('mousemove', (e) => showTip(e, html));
+    r.addEventListener('focus', (e) => showTip(e, html));
+    r.addEventListener('mouseleave', hideTip);
+    r.addEventListener('blur', hideTip);
+    const pick = () => { selectedMonth = d.key; hideTip(); renderMonthly(); renderCategories(); };
+    r.addEventListener('click', pick);
+    r.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+  });
+}
+
+function niceStep(max: number) {
+  const raw = max / 4;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? p * 10;
+}
+
+function renderCategories() {
+  const el = $('#categories');
+  const by = new Map<string, number>();
+  for (const t of dash.transactions) if (isSpending(t) && monthKey(t.date) === selectedMonth) by.set(t.pfc_primary ?? '', (by.get(t.pfc_primary ?? '') ?? 0) + t.amount);
+  const rows = [...by.entries()].filter(([, v]) => v > 0.005).sort((a, b) => b[1] - a[1]);
+  const total = rows.reduce((s, [, v]) => s + v, 0);
+  const max = rows[0]?.[1] ?? 1;
+  el.innerHTML = `<div class="sheet-head"><h2>Where it went</h2><span class="muted small">${monthLabel(selectedMonth, true)}</span></div>
+    ${rows.length ? rows.map(([k, v]) => `<div class="cat-row" data-cat="${esc(k)}">
+        <span>${esc(titleCase(k))}</span>
+        <div><div class="cat-fill" style="width:${(v / max) * 100}%"></div></div>
+        <span class="amt num">${money(v, 'USD', false)}</span></div>`).join('')
+      : '<p class="muted">No spending recorded this month yet.</p>'}
+    ${rows.length ? `<div class="cat-row cat-total"><strong>Total</strong><span></span><strong class="amt num">${money(total, 'USD', false)}</strong></div>` : ''}`;
+  el.querySelectorAll<HTMLElement>('.cat-row[data-cat]').forEach((r) => {
+    const v = by.get(r.dataset.cat!) ?? 0;
+    const html = `<strong>${esc(titleCase(r.dataset.cat!))}</strong><br>${money(v)}, ${Math.round((v / total) * 100)}% of ${monthLabel(selectedMonth)}`;
+    r.addEventListener('mousemove', (e) => showTip(e, html));
+    r.addEventListener('mouseleave', hideTip);
+  });
+}
+
+// ---------- cards, holdings ----------
+function creditHtml() {
+  const cards = dash.liabilities.filter((l) => l.kind === 'credit');
+  const loans = dash.liabilities.filter((l) => l.kind !== 'credit');
+  if (!cards.length && !loans.length) {
+    return `<h2>Cards & loans</h2><p class="muted">No credit cards or loans connected yet. Add one to see due dates, minimum payments and APRs.</p>`;
+  }
+  const acct = (id: string) => dash.accounts.find((a) => a.account_id === id);
+  const items = itemById();
+  const fmtDate = (d: string | null) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
+  const nameCell = (a: Account | undefined, fallback: string, flag = '') =>
+    `<td><div class="merchant">${badge(a ? items.get(a.item_id) : undefined)}<span>${esc(a ? aName(a) : fallback)}${a ? maskHtml(a) : ''}${flag}</span></div></td>`;
+  const cardRows = cards.map((c) => {
+    const a = acct(c.account_id);
+    const purchase = (c.aprs ?? []).find((x: any) => x.apr_type === 'purchase_apr');
+    const util = a?.credit_limit && a.current_balance != null ? Math.round((a.current_balance / a.credit_limit) * 100) : null;
+    return `<tr>${nameCell(a, 'Card', c.is_overdue ? ' <span class="pill alert">⚠ Overdue</span>' : '')}
+      <td class="r num">${money(a?.current_balance)}${util != null ? `<div class="muted small">${util}% of limit</div>` : ''}</td>
+      <td class="r num">${money(c.minimum_payment_amount)}</td>
+      <td class="r">${fmtDate(c.next_payment_due_date)}</td>
+      <td class="r num">${purchase ? `${purchase.apr_percentage}%` : '—'}</td></tr>`;
+  });
+  const loanRows = loans.map((l) => {
+    const a = acct(l.account_id);
+    const rate = l.interest_rate_percentage ?? l.interest_rate?.percentage;
+    return `<tr>${nameCell(a, titleCase(l.kind))}<td class="r num">${money(a?.current_balance)}</td>
+      <td class="r num">${money(l.minimum_payment_amount ?? l.next_monthly_payment ?? null)}</td>
+      <td class="r">${fmtDate(l.next_payment_due_date ?? null)}</td><td class="r num">${rate != null ? `${rate}%` : '—'}</td></tr>`;
+  });
+  return `<h2 style="margin-bottom:12px">Cards & loans</h2><div class="table-wrap"><table>
+    <thead><tr><th>Account</th><th class="r">Balance</th><th class="r">Minimum</th><th class="r">Due</th><th class="r">APR</th></tr></thead>
+    <tbody>${cardRows.join('')}${loanRows.join('')}</tbody></table></div>`;
+}
+
+function holdingsHtml() {
+  if (!dash.holdings.length) return '';
+  const rows = dash.holdings.map((h) => {
+    const gain = h.value != null && h.cost_basis != null ? h.value - h.cost_basis : null;
+    return `<tr><td>${esc(h.ticker ?? '')} <span class="muted small">${esc(h.name ?? '')}</span></td>
+      <td class="r num">${h.quantity != null ? h.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'}</td>
+      <td class="r num">${money(h.price)}</td><td class="r num">${money(h.value)}</td>
+      <td class="r num">${gain == null ? '—' : `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}`}</td></tr>`;
+  });
+  return `<section class="sheet"><h2 style="margin-bottom:12px">Investments</h2><div class="table-wrap"><table>
+    <thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Value</th><th class="r">Gain or loss</th></tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div></section>`;
+}
+
+// ---------- transactions ----------
+function renderTxns() {
+  const el = $('#txns');
+  const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
+  const items = itemById();
+  const months = [...new Set(dash.transactions.map((t) => monthKey(t.date)))].sort().reverse();
+  if (txMonth !== 'all' && !months.includes(txMonth)) txMonth = months[0] ?? 'all';
+  const cats = [...new Set(dash.transactions.map((t) => t.pfc_primary ?? ''))].sort();
+  el.innerHTML = `<div class="sheet-head"><h2>Transactions</h2>
+      <div class="exports"><a class="btn small ghost" href="/api/export/transactions.csv" download>Export transactions (CSV)</a>
+      <a class="btn small ghost" href="/api/export/accounts.csv" download>Export accounts (CSV)</a></div></div>
+    <div class="months" role="tablist" aria-label="Month">
+      ${months.map((m) => `<button role="tab" class="mchip${m === txMonth ? ' on' : ''}" aria-selected="${m === txMonth}" data-m="${m}">${new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'short', year: m.slice(0, 4) === String(new Date().getFullYear()) ? undefined : '2-digit' })}</button>`).join('')}
+      <button role="tab" class="mchip${txMonth === 'all' ? ' on' : ''}" aria-selected="${txMonth === 'all'}" data-m="all">All</button>
+    </div>
+    <div class="tools">
+      <input id="tx-q" type="search" placeholder="Search merchants" aria-label="Search transactions" />
+      <select id="tx-acct" aria-label="Account"><option value="">All accounts</option>${dash.accounts.filter((a) => a.type !== 'investment').map((a) => `<option value="${esc(a.account_id)}">${esc(aName(a))} ${esc(aMask(a))}</option>`).join('')}</select>
+      <select id="tx-cat" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option value="${esc(c)}">${esc(titleCase(c || null))}</option>`).join('')}</select>
+      <span class="muted small num" id="tx-sum"></span>
+    </div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th>Account</th><th class="r">Amount</th></tr></thead><tbody id="tx-body"></tbody></table></div>
+    <div class="more" id="tx-more"></div>`;
+  el.querySelectorAll<HTMLButtonElement>('.mchip').forEach((x) => (x.onclick = () => { txMonth = x.dataset.m!; txnLimit = 100; renderTxns(); }));
+  const draw = () => {
+    const q = $<HTMLInputElement>('#tx-q').value.trim().toLowerCase();
+    const acct = $<HTMLSelectElement>('#tx-acct').value;
+    const cat = $<HTMLSelectElement>('#tx-cat').value;
+    const list = dash.transactions.filter(
+      (t) => (txMonth === 'all' || monthKey(t.date) === txMonth) && (!acct || t.account_id === acct) && (!cat || (t.pfc_primary ?? '') === cat) &&
+        (!q || `${t.merchant_name ?? ''} ${t.name ?? ''}`.toLowerCase().includes(q)),
+    );
+    const out = list.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
+    const inn = list.filter((t) => t.amount < 0).reduce((s, t) => s - t.amount, 0);
+    $('#tx-sum').textContent = `${list.length} transactions: ${money(out, 'USD', false)} out, ${money(inn, 'USD', false)} in`;
+    $('#tx-body').innerHTML = list.slice(0, txnLimit).map((t) => {
+      const a = accts.get(t.account_id);
+      const inflow = t.amount < 0; // Plaid: negative = money in
+      return `<tr>
+        <td class="num" style="white-space:nowrap">${esc(new Date(t.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</td>
+        <td><div class="merchant">${t.logo_url ? `<img src="${esc(t.logo_url)}" alt="" loading="lazy">` : ''}<span>${esc(t.merchant_name ?? t.name ?? '')}</span>${t.pending ? '<span class="pill">Pending</span>' : ''}</div></td>
+        <td><span class="pill">${esc(titleCase(t.pfc_primary))}</span></td>
+        <td><div class="merchant small">${badge(a ? items.get(a.item_id) : undefined)}<span class="muted">${esc(a ? `${aName(a)} ${aMask(a)}` : '')}</span></div></td>
+        <td class="r num${inflow ? ' in' : ''}">${inflow ? '+' : ''}${money(Math.abs(t.amount), t.currency ?? 'USD')}</td></tr>`;
+    }).join('') || '<tr><td colspan="5" class="muted">No transactions match.</td></tr>';
+    $('#tx-more').innerHTML = list.length > txnLimit ? `<button class="btn ghost small" id="tx-more-btn">Show ${Math.min(200, list.length - txnLimit)} more</button>` : '';
+    const more = document.getElementById('tx-more-btn');
+    if (more) more.onclick = () => { txnLimit += 200; draw(); };
+  };
+  ['#tx-q', '#tx-acct', '#tx-cat'].forEach((s) => $(s).addEventListener('input', () => { txnLimit = 100; draw(); }));
+  draw();
+}
+
+// ---------- connected banks ----------
+// Connected banks live in the top bar: small logos that open a menu with status and actions.
+function bankMenuHtml() {
+  const counts = new Map<string, number>();
+  for (const a of all.accounts) counts.set(a.item_id, (counts.get(a.item_id) ?? 0) + 1);
+  const broken = st.items.some((i) => i.error_code);
+  return `<details class="bankmenu">
+    <summary aria-label="Connected banks">${st.items.map((i) => `<span class="bm-badge${i.error_code ? ' err' : ''}">${badge(i)}</span>`).join('')}${broken ? '<span class="bm-dot" aria-hidden="true"></span>' : ''}</summary>
+    <div class="bm-panel">
+      <h3>Connected banks</h3>
+      ${st.items.map((i) => {
+        const name = i.institution_name ?? 'Bank';
+        const importing = i.tx_status && i.tx_status !== 'HISTORICAL_UPDATE_COMPLETE';
+        const notes = i.product_notes ? Object.keys(JSON.parse(i.product_notes)) : [];
+        return `<div class="bankrow${i.error_code ? ' err' : ''}">
+          ${badge(i, 'md')}
+          <div class="acct-main"><div class="l1"><strong>${esc(name)}</strong></div>
+            <div class="l2 muted small">${counts.get(i.item_id) ?? 0} accounts · ${i.error_code ? 'needs you to sign in again' : importing ? 'importing history' : `synced ${ago(i.last_synced_at)}`}${notes.length ? ` · ${esc(notes.join(', '))} unavailable` : ''}</div></div>
+          ${i.error_code ? `<button class="btn small primary" data-reconnect="${esc(i.item_id)}">Reconnect</button>` : ''}
+          <button class="btn small ghost quiet" data-remove="${esc(i.item_id)}" data-name="${esc(name)}">Disconnect</button>
+        </div>`;
+      }).join('')}
+      <p class="muted small" style="margin:10px 0 0">Disconnecting stops Plaid access for that bank and removes its accounts and transactions from Projector.</p>
+    </div>
+  </details>`;
+}
+
+// ---------- boot ----------
+async function boot() {
+  $('#add-bank-btn').onclick = openLink;
+  $('#refresh-btn').onclick = () => sync();
+  const pb = $<HTMLButtonElement>('#privacy-btn');
+  const showPrivacy = () => {
+    pb.setAttribute('aria-pressed', String(privacy));
+    pb.title = privacy ? 'Show amounts' : 'Hide amounts (privacy mode)';
+    pb.classList.toggle('on', privacy);
+  };
+  showPrivacy();
+  pb.onclick = () => {
+    privacy = !privacy;
+    localStorage.setItem('projector_privacy', privacy ? '1' : '0');
+    showPrivacy();
+    hideTip();
+    render();
+  };
+  await refreshAll();
+  if (!st.configured) return;
+
+  // OAuth return: resume the same Link session with the persisted token and the full URL.
+  if (location.pathname === '/oauth-return' && location.search.includes('oauth_state_id')) {
+    const token = localStorage.getItem('projector_link_token');
+    if (token) {
+      linkHandler = createHandler(token, location.href, true);
+      return;
+    }
+  }
+  await initLink(); // pre-initialize Link so it opens instantly
+}
+
+boot().catch((e) => {
+  $('#main').innerHTML = `<div class="sheet"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p></div>`;
+});

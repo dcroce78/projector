@@ -1,0 +1,28 @@
+{
+  "name": "projector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted personal finance dashboard powered by your own Plaid account",
+  "scripts": {
+    "build": "mkdir -p public/fonts && cp node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2 node_modules/@fontsource-variable/public-sans/files/public-sans-latin-wght-normal.woff2 public/fonts/ && esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/server.js && esbuild src/client/app.ts --bundle --format=esm --target=es2020 --minify --outfile=public/app.js",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.22.3",
+    "plaid": "^53.0.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/public-sans": "^5.3.1",
+    "@types/express": "^4.17.25",
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+public/app.js
+data/
+.env
+.env.*
+!.env.example
+public/fonts/
