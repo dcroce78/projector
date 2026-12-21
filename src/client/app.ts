@@ -776,9 +776,21 @@ function accountHistory(a: Account): { date: string; v: number }[] {
   return out.reverse();
 }
 
-function lineChartHtml(points: { date: string; v: number }[], color: string, label: string) {
+type ChartPt = { date: string; v: number; est?: boolean };
+
+// Long histories (a mortgage since 2013) are thinned to ~500 points so the SVG stays light.
+function thin(points: ChartPt[], max = 500): ChartPt[] {
+  if (points.length <= max) return points;
+  const step = points.length / max;
+  const out: ChartPt[] = [];
+  for (let i = 0; i < max - 1; i++) out.push(points[Math.floor(i * step)]);
+  out.push(points[points.length - 1]);
+  return out;
+}
+
+function lineChartHtml(points: ChartPt[], color: string, label: string) {
   if (points.length < 2) return '<p class="muted small">Not enough history yet.</p>';
-  const W = 640, H = 200, padL = 52, padR = 6, padT = 8, padB = 20;
+  const W = 640, H = 330, padL = 56, padR = 6, padT = 8, padB = 20;
   let lo = Math.min(...points.map((p) => p.v)), hi = Math.max(...points.map((p) => p.v));
   const pad = Math.max((hi - lo) * 0.08, Math.abs(hi) * 0.002, 1);
   lo -= pad; hi += pad;
@@ -787,24 +799,29 @@ function lineChartHtml(points: { date: string; v: number }[], color: string, lab
   const x = (i: number) => padL + ((W - padL - padR) * i) / (points.length - 1);
   const y = (v: number) => padT + ((H - padT - padB) * (hi - v)) / (hi - lo);
   let grid = '';
-  for (let v = lo; v <= hi + 0.001; v += step) grid += `<line class="gridline" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`;
+  for (let v = lo; v <= hi + 0.001; v += step) grid += `<line class="gridline" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${axisLabel(v)}</text>`;
   const pts = points.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`);
   const fmt = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  return `<svg class="acct-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)} from ${fmt(points[0].date)} to ${fmt(points[points.length - 1].date)}" data-w="${W}" data-padl="${padL}" data-padr="${padR}">
+  // Estimated stretch (before real data) is dashed; the rest solid.
+  const lastEst = points.reduce((m, p, i) => (p.est ? i : m), -1);
+  const estPath = lastEst > 0 ? `<path d="M${pts.slice(0, lastEst + 1).join('L')}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="5 4" opacity=".75"/>` : '';
+  const realPath = `<path class="real" d="M${pts.slice(Math.max(0, lastEst)).join('L')}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`;
+  const estLabel = lastEst > 0 ? `<text x="${x(Math.floor(lastEst / 2)).toFixed(1)}" y="${padT + 14}" text-anchor="middle" class="est-label">estimated</text>` : '';
+  return `<svg class="acct-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)} from ${fmt(points[0].date)} to ${fmt(points[points.length - 1].date)}${lastEst > 0 ? ', partly estimated' : ''}" data-w="${W}" data-padl="${padL}" data-padr="${padR}" data-ys="${points.map((p) => y(p.v).toFixed(1)).join(',')}">
     ${grid}<text x="${padL}" y="${H - 4}">${fmt(points[0].date)}</text><text x="${W - padR}" y="${H - 4}" text-anchor="end">${fmt(points[points.length - 1].date)}</text>
-    <path d="M${pts.join('L')}L${x(points.length - 1).toFixed(1)},${H - padB}L${padL},${H - padB}Z" fill="${color}" fill-opacity=".1"/>
-    <path d="M${pts.join('L')}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M${pts.join('L')}L${x(points.length - 1).toFixed(1)},${H - padB}L${padL},${H - padB}Z" fill="${color}" fill-opacity=".08"/>
+    ${estPath}${realPath}${estLabel}
     <line class="nw-cross" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"/>
     <circle class="nw-dot" r="3.5" fill="${color}" stroke="#fff" stroke-width="2" visibility="hidden"/>
     <rect class="nw-hit" x="${padL}" y="${padT}" width="${W - padL - padR}" height="${H - padT - padB}" fill="transparent"/></svg>`;
 }
 
-function wireLineChart(svg: SVGSVGElement | null, points: { date: string; v: number }[]) {
+function wireLineChart(svg: SVGSVGElement | null, points: ChartPt[]) {
   if (!svg || points.length < 2) return;
   const W = Number(svg.dataset.w), padL = Number(svg.dataset.padl), padR = Number(svg.dataset.padr);
   const vb = svg.viewBox.baseVal;
   const cross = svg.querySelector<SVGLineElement>('.nw-cross')!, dot = svg.querySelector<SVGCircleElement>('.nw-dot')!;
-  const ys = [...svg.querySelectorAll('path')][1].getAttribute('d')!.slice(1).split('L').map((p) => Number(p.split(',')[1]));
+  const ys = (svg.dataset.ys ?? '').split(',').map(Number);
   svg.querySelector('.nw-hit')!.addEventListener('mousemove', (e: Event) => {
     const me = e as MouseEvent, r = svg.getBoundingClientRect();
     const sx = ((me.clientX - r.left) / r.width) * vb.width;
@@ -812,9 +829,142 @@ function wireLineChart(svg: SVGSVGElement | null, points: { date: string; v: num
     const cx = padL + ((W - padL - padR) * i) / (points.length - 1);
     cross.setAttribute('x1', String(cx)); cross.setAttribute('x2', String(cx)); cross.setAttribute('visibility', 'visible');
     dot.setAttribute('cx', String(cx)); dot.setAttribute('cy', String(ys[i])); dot.setAttribute('visibility', 'visible');
-    showTip(me, `<strong>${new Date(points[i].date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</strong><br>${money(points[i].v)}`);
+    showTip(me, `<strong>${new Date(points[i].date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</strong><br>${money(points[i].v)}${points[i].est ? ' <span style="opacity:.7">(estimated)</span>' : ''}`);
   });
   svg.querySelector('.nw-hit')!.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+}
+
+// ---------- loans: payoff estimate and estimated history ----------
+type LoanModel = {
+  r: number;               // monthly rate
+  sched: number | null;    // scheduled principal + interest payment
+  escrow: number;          // part of each regular payment that goes to escrow (taxes, insurance)
+  paidAvg: number | null;  // your average monthly payment over the last 12 months (escrow included)
+  toLoan: number;          // what's used for the estimate: monthly principal + interest (+ extra)
+  basis: string;
+  bankEnd: string | null;
+};
+
+const monthsBetween = (a: string, b: string) => {
+  const d1 = toDate(a), d2 = toDate(b);
+  return (d2.getFullYear() - d1.getFullYear()) * 12 + d2.getMonth() - d1.getMonth();
+};
+const amortPayment = (P: number, r: number, n: number) => (r ? (P * r) / (1 - Math.pow(1 + r, -n)) : P / n);
+// Months to pay off balance B at monthly rate r with payment P (Infinity if the payment doesn't cover interest).
+const monthsToPayoff = (B: number, r: number, P: number) => (B <= 0 ? 0 : !r ? B / P : P <= B * r ? Infinity : -Math.log(1 - (r * B) / P) / Math.log(1 + r));
+
+function loanModel(a: Account): LoanModel | null {
+  const l = dash.liabilities.find((x) => x.account_id === a.account_id);
+  const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
+  if (rate == null || !(a.current_balance && a.current_balance > 0)) return null;
+  const r = rate / 100 / 12;
+  // Scheduled P&I from the loan's own terms when we have them; otherwise the bank's payment amount.
+  let sched: number | null = null;
+  if (l?.origination_principal_amount && l?.origination_date && l?.maturity_date) {
+    sched = amortPayment(l.origination_principal_amount, r, monthsBetween(l.origination_date, l.maturity_date));
+  }
+  const bankPay = l?.next_monthly_payment ?? l?.next_payment_amount ?? null;
+  // Payments into the loan over the last 12 months (escrow paying out tax bills is ignored).
+  const since = iso(new Date(Date.now() - 365 * 86_400_000));
+  const pays = all.transactions.filter((t) => t.account_id === a.account_id && !t.pending && t.amount < 0 && t.date >= since).map((t) => -t.amount);
+  const firstPay = all.transactions.filter((t) => t.account_id === a.account_id && t.amount < 0).reduce((m, t) => (t.date < m ? t.date : m), todayIso());
+  const monthsSeen = Math.max(1, Math.min(12, monthsBetween(firstPay > since ? firstPay : since, todayIso()) || 1));
+  const paidAvg = pays.length >= 2 ? pays.reduce((t, x) => t + x, 0) / monthsSeen : null;
+  // Escrow = how much the usual payment is above the scheduled P&I.
+  const counts = new Map<number, number>();
+  for (const p of pays) counts.set(Math.round(p * 100) / 100, (counts.get(Math.round(p * 100) / 100) ?? 0) + 1);
+  const usual = [...counts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
+  const base = sched ?? bankPay;
+  // Escrow share: the usual payment minus the scheduled P&I, or (when the lender records them)
+  // the tax and insurance bills escrow paid out over the year, whichever is larger.
+  const escrowOut = all.transactions.filter((t) => t.account_id === a.account_id && !t.pending && t.amount > 0 && t.date >= since)
+    .reduce((x, t) => x + t.amount, 0) / 12;
+  const escrow = Math.max(usual && base && usual > base * 1.03 ? usual - base : 0, l?.escrow_balance != null || escrowOut > 0 ? escrowOut : 0);
+  // Without the loan's own terms, the lender's payment amount includes escrow; compare like with like.
+  const required = !sched && base && escrow > 0 && base > escrow ? base - escrow : base;
+  let toLoan: number, basis: string;
+  if (paidAvg && required) {
+    const actual = paidAvg - escrow;
+    if (actual >= required * 0.98) {
+      toLoan = Math.max(actual, required);
+      basis = `You've paid about ${money(paidAvg)} a month over the last ${monthsSeen} months${escrow ? `, of which about ${money(escrow)} goes to escrow (taxes and insurance)` : ''}, so about ${money(actual)} a month goes to the loan${actual > required * 1.02 ? `: ${money(required)} required plus ${money(actual - required)} extra` : ''}.`;
+    } else {
+      toLoan = required;
+      basis = `Your payments in the last ${monthsSeen} months averaged ${money(actual)} toward the loan${escrow ? ' (after escrow)' : ''}, under the required ${money(required)}, so this uses the required payment. Some payments may have been made from an account that isn’t connected.`;
+    }
+  } else if (required) {
+    const base = required;
+    toLoan = base; basis = `Based on the ${money(base)} monthly payment${sched ? ' for this loan’s amount, rate and term' : ' from your lender (it may include escrow, which would make this estimate a little optimistic)'}.`;
+  } else return null;
+  return { r, sched, escrow, paidAvg, toLoan, basis, bankEnd: l?.maturity_date ?? null };
+}
+
+const addMonthsTo = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() + Math.round(n)); return d; };
+const monthYear = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+const spanText = (m: number) => { const t = Math.round(m), y = Math.floor(t / 12), mo = t % 12; return [y ? `${y} yr` : '', mo ? `${mo} mo` : ''].filter(Boolean).join(' ') || 'under a month'; };
+
+function payoffHtml(a: Account) {
+  const m = loanModel(a);
+  if (!m) return '';
+  const B = a.current_balance ?? 0;
+  const n0 = monthsToPayoff(B, m.r, m.toLoan);
+  if (!isFinite(n0)) return '';
+  const interest0 = n0 * m.toLoan - B;
+  const bankEnd = m.bankEnd ? new Date(m.bankEnd + 'T12:00:00') : null;
+  const diffBank = bankEnd ? monthsBetween(todayIso(), m.bankEnd!) - n0 : 0;
+  const extras = [100, 250, 500, 1000].map((x) => {
+    const n = monthsToPayoff(B, m.r, m.toLoan + x);
+    const interest = n * (m.toLoan + x) - B;
+    return `<div class="tile2 scen"><div class="t2-l">Pay ${money(x, 'USD', false)} more a month</div>
+      <div class="t2-v">Done ${monthYear(addMonthsTo(n))}</div>
+      <div class="t2-s"><span class="in">${spanText(n0 - n)} sooner</span> · saves ${money(Math.max(0, interest0 - interest), 'USD', false)} interest</div></div>`;
+  }).join('');
+  return `<section class="sheet"><div class="sheet-head"><h2>Payoff estimate</h2><span class="muted small">Estimate, not from your lender</span></div>
+    <div class="payoff-hero">
+      <div><div class="t2-l">Paid off around</div><div class="po-big">${monthYear(addMonthsTo(n0))}</div>
+        <div class="muted">${spanText(n0)} left · about ${money(Math.max(0, interest0), 'USD', false)} interest to go</div></div>
+      ${bankEnd ? `<div class="po-bank"><div class="t2-l">Lender’s scheduled end</div><div class="t2-v">${monthYear(bankEnd)}</div>
+        <div class="muted small">${diffBank > 1 ? `You’re on track to finish ${spanText(diffBank)} early` : diffBank < -1 ? `${spanText(-diffBank)} later than scheduled at this pace` : 'On schedule'}</div></div>` : ''}
+    </div>
+    <p class="muted small" style="margin:10px 0 14px">${m.basis}</p>
+    <div class="tiles2 scen-grid">${extras}</div></section>`;
+}
+
+// Estimated loan balance from the start date: the standard schedule from the original amount,
+// bent so it lands exactly on today's real balance (which already includes any extra payments).
+function loanHistory(a: Account): ChartPt[] | null {
+  const l = dash.liabilities.find((x) => x.account_id === a.account_id);
+  const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
+  if (rate == null) return null;
+  if (!l?.origination_date || !l?.origination_principal_amount || !l?.maturity_date) {
+    // No start date: walk back 12 months from today's balance using the rate and what goes to the loan each month.
+    const m = loanModel(a);
+    if (!m) return null;
+    const pts: ChartPt[] = [];
+    let b = a.current_balance ?? 0;
+    for (let k = 0; k <= 12; k++) {
+      const d = new Date(); d.setMonth(d.getMonth() - k);
+      pts.push({ date: iso(d), v: b, est: k > 0 });
+      b = (b + m.toLoan) / (1 + m.r);
+    }
+    return pts.reverse();
+  }
+  const r = rate / 100 / 12, P0 = l.origination_principal_amount, N = monthsBetween(l.origination_date, l.maturity_date);
+  const pmt = amortPayment(P0, r, N);
+  const sched = (k: number) => (r ? P0 * Math.pow(1 + r, k) - (pmt * (Math.pow(1 + r, k) - 1)) / r : P0 - pmt * k);
+  const t0 = toDate(l.origination_date).getTime(), tNow = Date.now();
+  const kNow = (tNow - t0) / (30.4375 * 86_400_000);
+  const gap = (a.current_balance ?? 0) - sched(kNow);
+  const snaps = new Map((all.snapshots ?? []).filter((x) => x.account_id === a.account_id && x.balance != null).map((x) => [x.date, x.balance as number]));
+  const out: ChartPt[] = [];
+  for (let t = t0; t < tNow; t += 7 * 86_400_000) { // weekly points
+    const k = (t - t0) / (30.4375 * 86_400_000);
+    const day = iso(new Date(t));
+    const real = snaps.get(day);
+    out.push(real != null ? { date: day, v: real } : { date: day, v: Math.max(0, sched(k) + gap * (k / kNow)), est: true });
+  }
+  out.push({ date: todayIso(), v: a.current_balance ?? 0 });
+  return out;
 }
 
 // Labeled facts from Plaid's Liabilities data; anything the bank leaves out is skipped.
@@ -869,7 +1019,7 @@ function factsHtml(a: Account) {
   add('Bank', itemById().get(a.item_id)?.institution_name ?? null);
   add('Bank’s name for it', !privacy && a.nickname ? a.name : null);
   add('Type', [a.type === 'loan' ? LOAN_KIND_LABEL[loanKindOf(a)] : a.subtype, ].filter(Boolean).join('') || null);
-  return `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="num">${v}</dd>`).join('')}</dl>`;
+  return `<div class="tiles2">${rows.map(([k, v]) => `<div class="tile2"><div class="t2-l">${esc(k)}</div><div class="t2-v num">${v}</div></div>`).join('')}</div>`;
 }
 
 function renderDetailPage(r: Route) {
@@ -910,9 +1060,11 @@ function renderDetailPage(r: Route) {
   const item = itemById().get(a.item_id);
   const hidden = isHidden(a);
   const debt = a.type === 'credit' || a.type === 'loan';
-  const hist = accountHistory(a);
+  const loanHist = a.type === 'loan' ? loanHistory(a) : null;
+  const hist: ChartPt[] = loanHist ?? accountHistory(a);
   const ranges = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, ALL: Infinity } as const;
-  const pts = hist.slice(-Math.min(hist.length, ranges[acctRange] + 1));
+  const cutoff = acctRange === 'ALL' ? '' : iso(new Date(Date.now() - ranges[acctRange] * 86_400_000));
+  const pts = thin(hist.filter((p) => p.date >= cutoff));
   const myStreams = streams.filter((s) => s.account_id === a.account_id);
   const next = nextDates();
   const icon = a.type === 'loan' ? `<span class="micon lg">${LOAN_ICONS[loanKindOf(a)]}</span>` : badge(item, 'md');
@@ -930,7 +1082,7 @@ function renderDetailPage(r: Route) {
       <section class="sheet"><div class="sheet-head"><h2>Balance over time</h2>
         <div class="nw-ranges" role="group" aria-label="Time range">${(Object.keys(ranges) as (keyof typeof ranges)[]).map((k) => `<button class="rchip${k === acctRange ? ' on' : ''}" data-arange="${k}">${k === 'ALL' ? 'All' : k}</button>`).join('')}</div></div>
         ${lineChartHtml(pts, debt ? '#b42318' : '#0b2545', `${aName(a)} balance`)}
-        <p class="muted small nw-note">${a.type === 'investment' ? 'Investment history isn’t available, so this shows today’s value.' : 'Past days are rebuilt from this account’s transactions; days you clicked Refresh use the real balance.'}</p></section>
+        ${loanHist ? `<p class="muted small nw-note">${dash.liabilities.find((x) => x.account_id === a.account_id)?.origination_date ? 'Dashed: estimated from the loan’s start date, amount, rate and term, ending at today’s real balance.' : 'Dashed: estimated backward from today’s balance using the rate and your payments (your lender doesn’t share the start date).'}</p>` : a.type === 'investment' ? '<p class="muted small nw-note">Investment history isn’t available, so this shows today’s value.</p>' : ''}</section>
       <section class="sheet"><h2 style="margin-bottom:10px">Details</h2>${factsHtml(a)}
         <div class="acct-actions">
           ${a.type === 'loan' ? `<span class="small">Loan type: ${loanKindSelect('data-loan-acct', a.account_id, loanKindOf(a))}</span>` : ''}
@@ -938,6 +1090,7 @@ function renderDetailPage(r: Route) {
           ${hidden ? '' : `<button class="btn small ghost" data-hide="${esc(a.account_id)}">Hide this account</button>`}
         </div></section>
     </div>
+    ${a.type === 'loan' ? payoffHtml(a) : ''}
     ${myStreams.length ? `<section class="sheet"><h2 style="margin-bottom:10px">Recurring on this account</h2><table><thead><tr><th>Name</th><th>How often</th><th class="r">Amount</th><th class="r">Next</th></tr></thead><tbody>
       ${myStreams.map((st2) => `<tr><td>${esc(st2.label)}</td><td>${howOften(st2.cadence)}</td><td class="r num${st2.amount < 0 ? ' in' : ''}">${st2.amount < 0 ? '+' : ''}${money(Math.abs(st2.amount))}</td><td class="r">${fmtDue(next.get(st2.key)) || '—'}</td></tr>`).join('')}
       </tbody></table></section>` : ''}
@@ -1088,7 +1241,7 @@ function recentHtml() {
   const today = todayIso();
   const yest = iso(new Date(Date.now() - 86_400_000));
   const recent = dash.transactions.filter((t) => t.date === today || t.date === yest)
-    .sort((a, b) => b.date.localeCompare(a.date) || Math.abs(b.amount) - Math.abs(a.amount));
+    .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
   // Category pills: one per category in the last 48 hours, with counts; click to filter.
   const counts = new Map<string, number>();
   for (const t of recent) counts.set(t.pfc_primary ?? '', (counts.get(t.pfc_primary ?? '') ?? 0) + 1);

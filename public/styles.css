@@ -491,3 +491,16 @@ th.sorted .sortbtn { color: var(--navy); }
 th.sorted .sortarrow { color: var(--navy); }
 
 .avg { margin-left: 5px; font-size: 10.5px; font-weight: 600; color: var(--ink-3); border: 1px solid var(--rule); border-radius: 4px; padding: 0 4px; vertical-align: 1px; }
+
+/* ---------- account page: tiles, payoff ---------- */
+.tiles2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.tile2 { background: var(--sheet-2); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.t2-l { font-size: 12px; color: var(--ink-2); }
+.t2-v { font-size: 16px; font-weight: 700; margin-top: 2px; overflow-wrap: anywhere; }
+.t2-s { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+.scen-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.scen { border: 1px solid var(--rule); background: var(--sheet); }
+.payoff-hero { display: flex; gap: 16px; flex-wrap: wrap; align-items: stretch; }
+.payoff-hero > div { flex: 1 1 220px; background: var(--sheet-2); border-radius: 12px; padding: 14px 16px; }
+.po-big { font-size: 30px; font-weight: 750; letter-spacing: -0.02em; color: var(--navy); margin: 2px 0; }
+.est-label { fill: var(--ink-3); font-size: 11px; font-style: italic; }
