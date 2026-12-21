@@ -1131,7 +1131,10 @@ function renderDetailPage(r: Route) {
     const isLoan = m.kind === 'loan';
     main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div>
       <section class="sheet acct-hero"><div class="hero-l"><span class="micon lg">${isLoan ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
-        <div><h1>${esc(mName(m))}</h1><div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''} · entered by you · updated ${ago(m.updated_at)}</div></div></div>
+        <div>${editingName
+          ? `<form class="rename-form item-rename"><input name="name" value="${esc(m.name)}" maxlength="80" aria-label="Name" required><button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-rename>Cancel</button></form>`
+          : `<h1>${esc(mName(m))}</h1>`}
+          <div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''} · entered by you · updated ${ago(m.updated_at)}${editingName ? '' : ' · <button class="textbtn" data-rename>Rename</button>'}</div></div></div>
         <div class="hero-r"><div class="big num">${money(m.value, 'USD', false)}</div><div class="muted small">${isLoan ? 'owed' : 'estimated value'}</div></div></section>
       <section class="sheet"><h2 style="margin-bottom:10px">Update</h2>
         <form class="manual-form item-form" data-manual="${m.id}">
@@ -1146,6 +1149,12 @@ function renderDetailPage(r: Route) {
         ${isLoan ? `<p class="small" style="margin:12px 0 0">Loan type: ${loanKindSelect('data-loan-manual', m.id, manualLoanKind(m))}</p>` : ''}
         <p class="muted small" style="margin:12px 0 0">${isPriced(m) ? 'Value = amount × price. Update the price when you like; live prices may come later.' : 'Projector doesn’t track history for things you enter by hand; it uses the value you set here.'}</p></section>`;
     main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
+    const rn = main.querySelector<HTMLButtonElement>('[data-rename]');
+    if (rn) rn.onclick = () => { editingName = true; render(); main.querySelector<HTMLInputElement>('.item-rename input')?.select(); };
+    const cr = main.querySelector<HTMLButtonElement>('[data-cancel-rename]');
+    if (cr) cr.onclick = () => { editingName = false; render(); };
+    const rf = main.querySelector<HTMLFormElement>('.item-rename');
+    if (rf) rf.onsubmit = (e) => { e.preventDefault(); editingName = false; mutate(`/api/manual/${m.id}`, 'PATCH', { name: String(new FormData(rf).get('name') ?? '').trim() }, 'Renamed.'); };
     main.querySelector<HTMLFormElement>('.item-form')!.onsubmit = (e) => {
       e.preventDefault();
       const d = new FormData(e.target as HTMLFormElement);
