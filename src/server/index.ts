@@ -267,6 +267,10 @@ app.patch('/api/accounts/:id', (req, res) => {
     if (h !== true && h !== false && h !== null) return res.status(400).json({ error_code: 'BAD_REQUEST', message: 'hidden must be true, false or null' });
     db.prepare('UPDATE account_prefs SET hidden = ? WHERE account_id = ?').run(h === null ? null : h ? 1 : 0, req.params.id);
   }
+  if ('loan_kind' in body) {
+    if (body.loan_kind !== null && !LOAN_KINDS.has(body.loan_kind)) return res.status(400).json({ error_code: 'BAD_REQUEST', message: 'Unknown loan type' });
+    db.prepare('UPDATE account_prefs SET loan_kind = ? WHERE account_id = ?').run(body.loan_kind, req.params.id);
+  }
   if ('credit_limit' in body) {
     const l = body.credit_limit;
     if (l !== null && !(typeof l === 'number' && Number.isFinite(l) && l > 0 && l < 10_000_000)) {
@@ -279,11 +283,14 @@ app.patch('/api/accounts/:id', (req, res) => {
 
 // ---------- manual assets and loans ----------
 
+const LOAN_KINDS = new Set(['mortgage', 'auto', 'student', 'personal', 'heloc', 'other']);
+
 const MANUAL_KINDS = new Set(['home', 'car', 'other', 'loan']);
 function manualBody(b: any, partial: boolean): { error?: string; kind?: string; name?: string; value?: number } {
   const out: { kind?: string; name?: string; value?: number } = {};
   if (!partial || 'kind' in b) { if (!MANUAL_KINDS.has(b.kind)) return { error: 'Pick what kind it is.' }; out.kind = b.kind; }
   if (!partial || 'name' in b) { if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 80) return { error: 'Give it a name.' }; out.name = b.name.trim(); }
+  if ('loan_kind' in b) { if (b.loan_kind !== null && !LOAN_KINDS.has(b.loan_kind)) return { error: 'Unknown loan type' }; (out as any).loan_kind = b.loan_kind; }
   if (!partial || 'value' in b) { if (typeof b.value !== 'number' || !Number.isFinite(b.value) || b.value < 0 || b.value > 1e9) return { error: 'Enter a value of $0 or more.' }; out.value = b.value; }
   return out;
 }
@@ -291,7 +298,8 @@ function manualBody(b: any, partial: boolean): { error?: string; kind?: string; 
 app.post('/api/manual', (req, res) => {
   const b = manualBody(req.body ?? {}, false);
   if (b.error) return res.status(400).json({ message: b.error });
-  const r = db.prepare('INSERT INTO manual_items (kind, name, value, updated_at) VALUES (?, ?, ?, ?)').run(b.kind!, b.name!, b.value!, new Date().toISOString());
+  const r = db.prepare('INSERT INTO manual_items (kind, name, value, loan_kind, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(b.kind!, b.name!, b.value!, (b as any).loan_kind ?? null, new Date().toISOString());
   res.json({ id: Number(r.lastInsertRowid) });
 });
 
@@ -300,8 +308,9 @@ app.patch('/api/manual/:id', (req, res) => {
   if (b.error) return res.status(400).json({ message: b.error });
   const cur = db.prepare('SELECT * FROM manual_items WHERE id = ?').get(Number(req.params.id)) as any;
   if (!cur) return res.status(404).json({ message: 'Not found' });
-  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, updated_at = ? WHERE id = ?')
-    .run(b.kind ?? cur.kind, b.name ?? cur.name, b.value ?? cur.value, new Date().toISOString(), cur.id);
+  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, updated_at = ? WHERE id = ?')
+    .run(b.kind ?? cur.kind, b.name ?? cur.name, b.value ?? cur.value, 'loan_kind' in b ? (b as any).loan_kind : cur.loan_kind,
+      'value' in b || 'name' in b ? new Date().toISOString() : cur.updated_at, cur.id);
   res.json({ ok: true });
 });
 
@@ -410,7 +419,7 @@ app.get('/api/dashboard', (_req, res) => {
   const accounts = db.prepare(`
     SELECT a.account_id, a.item_id, a.name, a.official_name, a.mask, a.type, a.subtype, a.current_balance,
            a.available_balance, a.credit_limit, a.currency, a.updated_at, i.institution_name,
-           p.hidden AS hidden_pref, p.credit_limit AS limit_override,
+           p.hidden AS hidden_pref, p.credit_limit AS limit_override, p.loan_kind AS loan_kind_pref,
            (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.account_id) AS txn_count
     FROM accounts a JOIN items i USING (item_id) LEFT JOIN account_prefs p USING (account_id)
     ORDER BY a.type, a.name`).all();
@@ -425,7 +434,7 @@ app.get('/api/dashboard', (_req, res) => {
     (l) => ({ account_id: l.account_id, kind: l.kind, ...JSON.parse(l.data) }),
   );
   const holdings = db.prepare('SELECT account_id, security_id, name, ticker, type, quantity, price, value, cost_basis, currency FROM holdings ORDER BY value DESC').all();
-  const manual = db.prepare('SELECT id, kind, name, value, updated_at FROM manual_items ORDER BY kind, name').all();
+  const manual = db.prepare('SELECT id, kind, name, value, loan_kind, updated_at FROM manual_items ORDER BY kind, name').all();
   const snapshots = db.prepare('SELECT account_id, date, balance FROM balance_snapshots ORDER BY date').all();
   res.json({ accounts, transactions, liabilities, holdings, manual, snapshots });
 });

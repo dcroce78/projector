@@ -29,7 +29,7 @@ type Account = {
   account_id: string; item_id: string; name: string; official_name: string | null; mask: string | null; type: string;
   subtype: string | null; current_balance: number | null; available_balance: number | null; credit_limit: number | null;
   currency: string | null; institution_name: string | null;
-  hidden_pref: number | null; txn_count: number; limit_override: number | null;
+  hidden_pref: number | null; txn_count: number; limit_override: number | null; loan_kind_pref: string | null;
 };
 type Txn = {
   transaction_id: string; account_id: string; date: string; amount: number; currency: string | null; name: string | null;
@@ -41,7 +41,7 @@ type RecurringCfg = {
   custom: { id: number; label: string; amount: number; cadence: string; anchor_date: string }[];
   dismissed: { stream_key: string; label: string | null }[];
 };
-type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan'; name: string; value: number; updated_at: string };
+type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan'; name: string; value: number; loan_kind: string | null; updated_at: string };
 type Snapshot = { account_id: string; date: string; balance: number | null };
 type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[] };
 
@@ -385,6 +385,8 @@ function render() {
   menu.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((x) => (x.onclick = () => removeItem(x.dataset.remove!, x.dataset.name!)));
   wireCredit();
   wireManual(main);
+  main.querySelectorAll<HTMLSelectElement>('[data-loan-acct]').forEach((x) => (x.onchange = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.loanAcct!)}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
+  main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
   renderNetWorthChart();
   main.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
   const rm = document.getElementById('recent-more');
@@ -451,10 +453,11 @@ function accountRow(a: Account, hidden: boolean) {
   const extra =
     a.type === 'depository' && a.available_balance != null && a.available_balance !== a.current_balance ? `${money(a.available_balance)} available`
     : a.type === 'credit' && limitOf(a) ? `of ${money(limitOf(a), 'USD', false)} limit` : '';
-  const why = hidden ? (a.hidden_pref === 1 ? 'Hidden by you' : 'Hidden: $0, no activity') : (a.type === 'credit' ? '' : (a.subtype ?? ''));
+  const why = hidden ? (a.hidden_pref === 1 ? 'Hidden by you' : 'Hidden: $0, no activity')
+    : a.type === 'credit' ? '' : a.type === 'loan' ? `${LOAN_KIND_LABEL[loanKindOf(a)]}, ${itemById().get(a.item_id)?.institution_name ?? ''}` : (a.subtype ?? '');
   const line2 = [why, extra].filter(Boolean).join(' · ');
   return `<div class="acct${hidden ? ' is-hidden' : ''}">
-    ${badge(itemById().get(a.item_id))}
+    ${a.type === 'loan' ? `<span class="micon" title="${LOAN_KIND_LABEL[loanKindOf(a)]}">${LOAN_ICONS[loanKindOf(a)]}</span>` : badge(itemById().get(a.item_id))}
     <div class="acct-main"><div class="l1" title="${esc(aName(a))}">${esc(aName(a))}${maskHtml(a)}</div>
       ${line2 ? `<div class="l2 muted small">${line2}</div>` : ''}</div>
     <div class="num acct-bal">${money(a.current_balance, a.currency ?? 'USD')}</div>
@@ -471,6 +474,31 @@ const ICONS: Record<Manual['kind'], string> = {
   other: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8 12 4l8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg>',
   loan: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v11H4zM4 11h16M8 15h3"/></svg>',
 };
+// Loan categories: guessed from the bank's subtype and the loan's name, changeable by you.
+type LoanKind = 'mortgage' | 'auto' | 'student' | 'personal' | 'heloc' | 'other';
+const LOAN_KIND_LABEL: Record<LoanKind, string> = { mortgage: 'Mortgage', auto: 'Auto loan', student: 'Student loan', personal: 'Personal loan', heloc: 'Home equity', other: 'Other loan' };
+const LOAN_ICONS: Record<LoanKind, string> = {
+  mortgage: ICONS.home,
+  auto: ICONS.car,
+  student: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5zM6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/></svg>',
+  personal: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/></svg>',
+  heloc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M12 11v6M9 14h6"/></svg>',
+  other: ICONS.loan,
+};
+function guessLoanKind(name: string, subtype: string | null): LoanKind {
+  const t = `${subtype ?? ''} ${name}`.toLowerCase();
+  if (/mortgage|home loan/.test(t)) return 'mortgage';
+  if (/home equity|heloc|line of credit/.test(t)) return 'heloc';
+  if (/\bauto\b|car|vehicle|truck|motor/.test(t)) return 'auto';
+  if (/student|education/.test(t)) return 'student';
+  if (/personal|consumer|installment/.test(t)) return 'personal';
+  return 'other';
+}
+const loanKindOf = (a: Account): LoanKind => (a.loan_kind_pref as LoanKind) || guessLoanKind(a.name, a.subtype);
+const manualLoanKind = (m: Manual): LoanKind => (m.loan_kind as LoanKind) || guessLoanKind(m.name, null);
+const loanKindSelect = (attr: string, id: string | number, cur: LoanKind) =>
+  `<select class="kindsel" ${attr}="${esc(String(id))}" aria-label="Loan type">${(Object.keys(LOAN_KIND_LABEL) as LoanKind[]).map((k) => `<option value="${k}"${k === cur ? ' selected' : ''}>${LOAN_KIND_LABEL[k]}</option>`).join('')}</select>`;
+
 const KIND_LABEL: Record<Manual['kind'], string> = { home: 'Home', car: 'Vehicle', other: 'Other asset', loan: 'Loan or mortgage' };
 
 const mName = (m: Manual) => (privacy ? KIND_LABEL[m.kind] : m.name);
@@ -486,8 +514,8 @@ function manualRow(m: Manual) {
     </form>`;
   }
   return `<div class="acct">
-    <span class="micon">${ICONS[m.kind]}</span>
-    <div class="acct-main"><div class="l1" title="${esc(mName(m))}">${esc(mName(m))}</div><div class="l2 muted small">${KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}</div></div>
+    <span class="micon">${m.kind === 'loan' ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
+    <div class="acct-main"><div class="l1" title="${esc(mName(m))}">${esc(mName(m))}</div><div class="l2 muted small">${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}</div></div>
     <div class="num acct-bal">${money(m.value, 'USD', false)}</div>
     <button class="btn small ghost acct-hide" data-edit-manual="${m.id}" aria-label="Update ${esc(mName(m))}">Update</button>
   </div>`;
@@ -510,7 +538,8 @@ function columnHtml(title: string, groups: [string, string][], visible: Account[
   const kinds = isDebt ? (['loan'] as const) : (['home', 'car', 'other'] as const);
   const col = isDebt ? 'debt' : 'asset';
   const form = addManualOpen === col ? `<form class="manual-add" data-col="${col}" autocomplete="off">
-      ${kinds.length > 1 ? `<div class="kinds" role="radiogroup" aria-label="What is it?">${kinds.map((k, i) => `<label class="kind"><input type="radio" name="kind" value="${k}"${i === 0 ? ' checked' : ''}><span>${ICONS[k]}${KIND_LABEL[k]}</span></label>`).join('')}</div>` : `<input type="hidden" name="kind" value="loan">`}
+      ${kinds.length > 1 ? `<div class="kinds" role="radiogroup" aria-label="What is it?">${kinds.map((k, i) => `<label class="kind"><input type="radio" name="kind" value="${k}"${i === 0 ? ' checked' : ''}><span>${ICONS[k]}${KIND_LABEL[k]}</span></label>`).join('')}</div>`
+        : `<input type="hidden" name="kind" value="loan"><div class="kinds" role="radiogroup" aria-label="Loan type">${(Object.keys(LOAN_KIND_LABEL) as LoanKind[]).map((k, i) => `<label class="kind"><input type="radio" name="loan_kind" value="${k}"${i === 0 ? ' checked' : ''}><span>${LOAN_ICONS[k]}${LOAN_KIND_LABEL[k]}</span></label>`).join('')}</div>`}
       <input name="name" placeholder="${isDebt ? 'Name, e.g. Home mortgage' : 'Name, e.g. 12 Oak St or 2019 Civic'}" aria-label="Name" required maxlength="80">
       <div class="manual-add-row"><input name="value" type="number" min="0" step="1" placeholder="${isDebt ? 'Amount you still owe' : 'What it’s worth'}" aria-label="Value" required>
       <button class="btn small primary">Add</button><button type="button" class="btn small ghost quiet" data-cancel-manual>Cancel</button></div>
@@ -557,7 +586,7 @@ function wireManual(root: HTMLElement) {
     e.preventDefault();
     const f = new FormData(addForm);
     addManualOpen = '';
-    mutate('/api/manual', 'POST', { kind: f.get('kind'), name: String(f.get('name')), value: Number(f.get('value')) }, `Added ${f.get('name')}.`);
+    mutate('/api/manual', 'POST', { kind: f.get('kind'), name: String(f.get('name')), value: Number(f.get('value')), ...(f.get('loan_kind') ? { loan_kind: f.get('loan_kind') } : {}) }, `Added ${f.get('name')}.`);
   }));
   root.querySelectorAll<HTMLButtonElement>('[data-edit-manual]').forEach((x) => (x.onclick = () => { editingManual = Number(x.dataset.editManual); render(); }));
   root.querySelectorAll<HTMLFormElement>('.manual-form').forEach((f) => (f.onsubmit = (e) => {
@@ -773,12 +802,20 @@ function loansHtml() {
       const l = dash.liabilities.find((x) => x.account_id === a.account_id);
       const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
       const pay = l?.next_monthly_payment ?? l?.minimum_payment_amount ?? l?.last_payment_amount;
+      const k = loanKindOf(a);
+      const inst = items.get(a.item_id)?.institution_name;
       const bits = [rate != null ? `<strong class="num">${rate}%</strong>` : '', pay != null ? `${money(pay)}/mo` : '', l?.next_payment_due_date ? `due ${fmtDue(l.next_payment_due_date)}` : ''].filter(Boolean);
-      return `<div class="lrow">${badge(items.get(a.item_id))}<div class="acct-main"><div class="l1">${esc(aName(a))}${maskHtml(a)}</div>
-        <div class="l2 muted small">${bits.join(' · ') || esc(a.subtype ?? 'loan')}</div></div><span class="num">${money(a.current_balance, 'USD', false)}</span></div>`;
+      return `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span>
+        <div class="acct-main"><div class="l1">${esc(aName(a))}${maskHtml(a)}</div>
+          <div class="l2 muted small">${loanKindSelect('data-loan-acct', a.account_id, k)}${inst ? ` · ${esc(inst)}` : ''}</div>
+          ${bits.length ? `<div class="l2 muted small">${bits.join(' · ')}</div>` : ''}</div>
+        <span class="num">${money(a.current_balance, 'USD', false)}</span></div>`;
     }),
-    ...manual.map((m) => `<div class="lrow"><span class="micon">${ICONS.loan}</span><div class="acct-main"><div class="l1">${esc(mName(m))}</div>
-        <div class="l2 muted small">Entered by you · ${ago(m.updated_at)}</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>`),
+    ...manual.map((m) => {
+      const k = manualLoanKind(m);
+      return `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span><div class="acct-main"><div class="l1">${esc(mName(m))}</div>
+        <div class="l2 muted small">${loanKindSelect('data-loan-manual', m.id, k)} · entered by you</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>`;
+    }),
   ];
   const total = connected.reduce((t, a) => t + (a.current_balance ?? 0), 0) + manual.reduce((t, m) => t + m.value, 0);
   return `<div class="side-head"><h2 class="side-title">Loans</h2>${rows.length ? `<span class="num">${money(total, 'USD', false)}</span>` : ''}</div>
