@@ -489,3 +489,5 @@ main { grid-template-columns: minmax(0, 1fr); }
 th.sorted .sortbtn { color: var(--navy); }
 .sortarrow { font-size: 10px; color: var(--ink-3); }
 th.sorted .sortarrow { color: var(--navy); }
+
+.avg { margin-left: 5px; font-size: 10.5px; font-weight: 600; color: var(--ink-3); border: 1px solid var(--rule); border-radius: 4px; padding: 0 4px; vertical-align: 1px; }

@@ -1278,7 +1278,7 @@ function renderRecurring(kind: 'bills' | 'income') {
   const row = (s: Stream) => `<tr class="rec-row${openStream === s.key ? ' open' : ''}">
     <td><button class="textbtn rec-toggle" data-open-stream="${esc(s.key)}" aria-expanded="${openStream === s.key}">${esc(s.label)}</button></td>
     <td>${howOften(s.cadence)}</td>
-    <td class="r num${isIncome ? ' in' : ''}">${isIncome ? '+' : ''}${s.amountVaries ? '~' : ''}${money(Math.abs(s.amount))}</td>
+    <td class="r num${isIncome ? ' in' : ''}">${isIncome ? '+' : ''}${money(Math.abs(s.amount))}${s.amountVaries ? '<span class="avg" title="The amount changes month to month; this is the typical amount">avg</span>' : ''}</td>
     <td class="r">${fmt(next.get(s.key))}</td>
     <td class="muted small">${s.customId != null ? 'Added by you' : `Found in history, ${s.count}×`}</td>
     <td class="r"><button class="btn small ghost quiet" data-rm-stream="${esc(s.key)}" data-label="${esc(s.label)}" aria-label="Remove ${esc(s.label)}">Remove</button></td></tr>
