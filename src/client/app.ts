@@ -848,10 +848,11 @@ function renderNetWorthChart() {
 }
 
 // ---------- account and item pages (#/account/<id>, #/item/<id>) ----------
-type Route = { kind: 'account'; id: string } | { kind: 'item'; id: number };
+type Route = { kind: 'account'; id: string } | { kind: 'item'; id: number } | { kind: 'holding'; id: string };
 function parseRoute(): Route | null {
-  const m = location.hash.match(/^#\/(account|item)\/(.+)$/);
+  const m = location.hash.match(/^#\/(account|item|holding)\/(.+)$/);
   if (!m) return null;
+  if (m[1] === 'holding') return { kind: 'holding', id: decodeURIComponent(m[2]) };
   return m[1] === 'account' ? { kind: 'account', id: decodeURIComponent(m[2]) } : { kind: 'item', id: Number(m[2]) };
 }
 
@@ -1123,6 +1124,7 @@ function factsHtml(a: Account) {
 
 function renderDetailPage(r: Route) {
   const main = $('#main');
+  if (r.kind === 'holding') { renderHoldingPage(r.id); return; }
   if (r.kind === 'item') {
     const m = dash.manual.find((x) => x.id === r.id);
     if (!m) { main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div><section class="sheet"><p class="muted">That item no longer exists.</p></section>`; return; }
@@ -1715,7 +1717,7 @@ function renderHoldings() {
   const rows = list.map((h) => {
     const g = gainOf(h);
     const a = accts.get(h.account_id);
-    return `<tr><td class="sym">${esc(h.ticker ?? '—')}</td><td class="hname">${esc(h.name ?? '')}</td>
+    return `<tr><td class="sym">${h.ticker ? `<a class="alink" href="#/holding/${encodeURIComponent(h.ticker)}">${esc(h.ticker)}</a>` : '—'}</td><td class="hname">${esc(h.name ?? '')}</td>
       <td class="muted small">${a ? `<a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>` : ''}</td>
       <td class="r num">${h.quantity != null ? h.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'}</td>
       <td class="r num">${money(h.price)}</td><td class="r num">${money(h.value)}</td>
@@ -1731,6 +1733,51 @@ function renderHoldings() {
     else { holdSort.key = k; holdSort.dir = ['ticker', 'name', 'account'].includes(k) ? 1 : -1; }
     renderHoldings();
   }));
+}
+
+// ---------- holding page (#/holding/<ticker>): your positions + TradingView chart ----------
+let tvLoaded = false;
+function renderHoldingPage(ticker: string) {
+  const main = $('#main');
+  const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
+  const rows = dash.holdings.filter((h) => h.ticker === ticker && Math.abs(h.value ?? 0) >= 0.005);
+  const name = rows[0]?.name ?? '';
+  const qty = rows.reduce((t, h) => t + (h.quantity ?? 0), 0);
+  const value = rows.reduce((t, h) => t + (h.value ?? 0), 0);
+  const cost = rows.every((h) => h.cost_basis != null) ? rows.reduce((t, h) => t + (h.cost_basis ?? 0), 0) : null;
+  const gain = cost != null ? value - cost : null;
+  // Cash lines and money-market funds have no meaningful chart.
+  const chartable = !/^CUR:|^(SPAXX|FDRXX|SWVXX|VMFXX|SPRXX|FZFXX)$/i.test(ticker) && rows.every((h) => h.type !== 'cash');
+  const tile = (l: string, v: string, cls = '') => `<div class="tile2"><div class="t2-l">${l}</div><div class="t2-v num ${cls}">${v}</div></div>`;
+  main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div>
+    <section class="sheet acct-hero">
+      <div class="hero-l"><span class="micon lg sym-badge">${esc(ticker.slice(0, 4))}</span><div><h1>${esc(ticker)}</h1><div class="muted">${esc(name)}</div></div></div>
+      <div class="hero-r"><div class="big num">${money(value)}</div><div class="muted small">your value${rows.length > 1 ? ` across ${rows.length} accounts` : ''}</div></div>
+    </section>
+    <div class="tiles2 hold-tiles">
+      ${tile('Shares', privacy ? '•••' : fmtQty(qty))}
+      ${tile('Price', money(rows[0]?.price ?? null))}
+      ${tile('Cost basis', cost != null ? money(cost) : '—')}
+      ${tile('Gain or loss', gain == null ? '—' : `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}${cost ? ` (${gain >= 0 ? '+' : '−'}${Math.abs((gain / cost) * 100).toFixed(1)}%)` : ''}`, gain == null ? '' : gain >= 0 ? 'in' : 'down')}
+    </div>
+    ${chartable ? `<section class="sheet tv-sheet"><tv-advanced-chart symbol="${esc(ticker)}" timezone="America/New_York" studies='["STD;VWAP"]' allow-symbol-change></tv-advanced-chart>
+      <p class="muted small" style="margin:8px 0 0">Chart by TradingView. It loads from TradingView and only receives the ticker symbol.</p></section>` : ''}
+    <section class="sheet"><h2 style="margin-bottom:10px">Your positions</h2><div class="table-wrap"><table>
+      <thead><tr><th>Account</th><th class="r">Shares</th><th class="r">Value</th><th class="r">Cost basis</th><th class="r">Gain or loss</th></tr></thead>
+      <tbody>${rows.map((h) => {
+        const a = accts.get(h.account_id);
+        const g = h.value != null && h.cost_basis != null ? h.value - h.cost_basis : null;
+        return `<tr><td>${a ? `<a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a> <span class="muted small">${esc(itemById().get(a.item_id)?.institution_name ?? '')}</span>` : ''}</td>
+          <td class="r num">${privacy ? '•••' : fmtQty(h.quantity)}</td><td class="r num">${money(h.value)}</td><td class="r num">${money(h.cost_basis)}</td>
+          <td class="r num${g == null ? '' : g >= 0 ? ' in' : ' down'}">${g == null ? '—' : `${g >= 0 ? '+' : '−'}${money(Math.abs(g))}`}</td></tr>`;
+      }).join('') || '<tr><td colspan="5" class="muted">You don’t hold this right now.</td></tr>'}</tbody></table></div></section>`;
+  if (chartable && !tvLoaded) {
+    tvLoaded = true;
+    const sc = document.createElement('script');
+    sc.type = 'module';
+    sc.src = 'https://widgets.tradingview-widget.com/w/en/tv-advanced-chart.js';
+    document.head.appendChild(sc);
+  }
 }
 
 // ---------- category picker (applies to every transaction from that merchant) ----------

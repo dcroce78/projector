@@ -30,9 +30,10 @@ app.use((_req, res, next) => {
     'Content-Security-Policy',
     [
       "default-src 'self'",
-      "script-src 'self' https://cdn.plaid.com",
-      "frame-src https://cdn.plaid.com",
-      `connect-src 'self' https://${config.plaidEnv}.plaid.com`,
+      // TradingView: the stock chart on holding pages (it only receives the ticker symbol).
+      "script-src 'self' https://cdn.plaid.com https://widgets.tradingview-widget.com",
+      "frame-src https://cdn.plaid.com https://*.tradingview.com https://*.tradingview-widget.com",
+      `connect-src 'self' https://${config.plaidEnv}.plaid.com https://*.tradingview.com https://*.tradingview-widget.com wss://*.tradingview.com`,
       "img-src 'self' data: https:",
       "font-src 'self'",
       "style-src 'self' 'unsafe-inline'",
