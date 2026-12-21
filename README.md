@@ -31,7 +31,7 @@ You need Docker and a Plaid account with **Production** access (your real banks)
    docker compose up -d --build
    ```
    Open http://localhost:9012, or http://<server-ip>:9012 from another machine.
-5. **Add your bank.** Click **+ Add bank** and sign in to your bank in Plaid's window.
+5. **Add your bank.** Click **+ Add connection** and sign in to your bank in Plaid's window.
 
 **Bank missing from the list?** Big banks that sign you in on their own site (Chase, Citi, Bank of America,
 Wells Fargo, …) only appear once Plaid enables them for your account. Check the OAuth institutions page in

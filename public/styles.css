@@ -165,7 +165,7 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > * { min-width: 0; }
 .nw-tools .textbtn { color: var(--ink-2); }
 .nw-tools .textbtn:hover { color: var(--navy); }
 .nw-chart.wide { margin: 0 0 16px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
-.nw-show { margin-top: 12px; font-size: 13px; }
+.nw-collapsed { display: flex; align-items: center; margin: 0 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
 .rchip { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--rule); background: none; color: var(--ink-2); cursor: pointer; }
 .rchip:hover { color: var(--ink); }
 .rchip.on { background: var(--navy); border-color: var(--navy); color: #fff; }

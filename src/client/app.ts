@@ -517,7 +517,7 @@ function columnHtml(title: string, groups: [string, string][], visible: Account[
       ${isDebt ? '' : '<p class="muted small" style="margin:0">Keep values current yourself. Zillow or Redfin for a home, Kelley Blue Book for a car.</p>'}
     </form>` : '';
   return `<div class="ov-col"><div class="ov-head"><span>${title}</span>
-      <button class="textbtn add-mini" data-add-manual="${col}" aria-label="${isDebt ? 'Add a loan' : 'Add a house, car or other asset'}">+ ${isDebt ? 'Add loan' : 'Add'}</button>
+      <button class="textbtn add-mini" data-add-manual="${col}" aria-label="${isDebt ? 'Add a debt, like a loan or mortgage' : 'Add an asset, like a house or car'}">+ ${isDebt ? 'Add debt' : 'Add asset'}</button>
       <span class="num">${money(total, 'USD', false)}</span></div>
     ${form}
     ${body || '<p class="muted small">None connected.</p>'}</div>`;
@@ -530,14 +530,15 @@ function overviewHtml() {
   const manualSum = (debt: boolean) => dash.manual.filter((m) => (m.kind === 'loan') === debt).reduce((s, m) => s + m.value, 0);
   const assets = sum(['depository', 'investment', 'other']) + manualSum(false);
   const debts = sum(['credit', 'loan']) + manualSum(true);
-  return `${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart wide"></div>' : ''}
+  // Show and Hide sit in the same top-right spot.
+  return `${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart wide"></div>'
+    : '<div class="nw-collapsed"><span class="muted small">Net worth chart</span><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}
     <div class="overview">
       <div class="ov-net">
         <div class="muted">Net worth</div>
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
         <div class="ov-eq"><span class="muted">Debts</span><span class="num">−${money(debts, 'USD', false)}</span></div>
-        ${nwView === 'hidden' ? '<button class="textbtn nw-show" data-nw-view="wide">Show net worth chart</button>' : ''}
         ${hidden.length ? `<button class="btn small ghost" id="toggle-hidden" style="margin-top:14px">${showHidden ? 'Stop showing' : 'View'} ${hidden.length} hidden account${hidden.length > 1 ? 's' : ''}</button>` : ''}
       </div>
       ${columnHtml('Assets', ASSET_GROUPS, visible, hidden)}
@@ -781,7 +782,7 @@ function loansHtml() {
   ];
   const total = connected.reduce((t, a) => t + (a.current_balance ?? 0), 0) + manual.reduce((t, m) => t + m.value, 0);
   return `<div class="side-head"><h2 class="side-title">Loans</h2>${rows.length ? `<span class="num">${money(total, 'USD', false)}</span>` : ''}</div>
-    ${rows.join('') || '<p class="muted small" style="margin:0">No loans yet. Connect your lender with <strong>+ Add bank</strong>, or use <strong>+ Add loan</strong> under Debts to enter one by hand.</p>'}`;
+    ${rows.join('') || '<p class="muted small" style="margin:0">No loans yet. Connect your lender with <strong>+ Add connection</strong>, or use <strong>+ Add debt</strong> under Debts to enter one by hand.</p>'}`;
 }
 
 function wireCredit() {
