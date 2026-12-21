@@ -603,3 +603,38 @@ th.sorted .sortarrow { color: var(--navy); }
 .best-pill { background: var(--navy); color: #fff; }
 .ord { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--sheet-2); font-size: 11px; font-weight: 700; margin-right: 4px; }
 .debt-table td { vertical-align: top; }
+
+/* chart controls: range buttons span the chart; a little space under the line toggles */
+.nw-chart .nw-ranges { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-top: 6px; }
+.nw-chart .nw-ranges .rchip { text-align: center; }
+.nw-top { margin-bottom: 8px; }
+#nw-chart svg text { font-size: 10px; }
+.nw-change-txt { font-size: 11px; }
+#nwchart-card { padding: 16px 18px; }
+
+/* last 48 hours: smaller */
+#recent .rline { font-size: 13px; padding: 5px 0; }
+#recent .rsub { font-size: 11px; }
+#recent .rpill { font-size: 11px; padding: 2px 7px; }
+#recent .side-title { font-size: 15px; }
+
+/* debt plan graphics */
+.debt-hero { display: flex; gap: 22px; align-items: center; padding: 16px 18px; margin-bottom: 14px; border-radius: 14px; background: linear-gradient(135deg, #0b2545, #13396b); color: #fff; }
+.debt-hero .muted, .debt-hero .t2-l { color: rgba(255,255,255,.75); }
+.dh-big { font-size: 38px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+.ring { width: 110px; height: 110px; flex: none; }
+.ring-bg { fill: none; stroke: rgba(255,255,255,.18); stroke-width: 10; }
+.ring-fg { fill: none; stroke: #3ccf6e; stroke-width: 10; stroke-linecap: round; }
+.ring-pct { fill: #fff; font-size: 20px; font-weight: 800; }
+.ring-sub { fill: rgba(255,255,255,.75); font-size: 8px; }
+.plan-graphs { margin: 4px 0 16px; }
+.pg-title { font-size: 15px; margin-bottom: 6px; }
+.lg-key { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-2); margin-right: 10px; }
+.lg-key i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.timeline { display: grid; gap: 7px; }
+.tl-row { display: grid; grid-template-columns: minmax(110px, 0.9fr) 2fr 72px; gap: 10px; align-items: center; font-size: 13px; }
+.tl-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-track { height: 14px; background: var(--sheet-2); border-radius: 99px; overflow: hidden; }
+.tl-bar { height: 100%; border-radius: 99px; background: linear-gradient(90deg, hsl(var(--h) 70% 55%), hsl(var(--h) 65% 40%)); }
+.tl-when { text-align: right; color: var(--ink-2); }
+@media (max-width: 640px) { .debt-hero { flex-direction: column; align-items: flex-start; } .dh-big { font-size: 30px; } }

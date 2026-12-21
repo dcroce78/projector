@@ -419,10 +419,11 @@ const hasHoldings = () => dash.holdings.some((h) => Math.abs(h.value ?? 0) >= 0.
 function overviewTabHtml() {
   return `<div class="layout">
       <div class="col-main">
-        <section class="sheet" id="nwcard">${netWorthCardHtml()}</section>
+        <section class="sheet" id="overview">${overviewHtml()}</section>
         <div class="row-2">
+          <section class="sheet" id="nwchart-card">${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart"></div>'
+            : '<div class="nw-collapsed"><span class="muted small" style="margin-right:auto">Net worth over time</span><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}</section>
           <section class="sheet" id="upcoming">${upcomingHtml()}</section>
-          <section class="sheet" id="thismonth">${thisMonthHtml()}</section>
         </div>
       </div>
       <aside class="col-side">
@@ -677,8 +678,6 @@ function overviewHtml() {
   // The chart sits in the Net worth column, above the number. Show and Hide share one spot.
   return `<div class="overview">
       <div class="ov-net">
-        ${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart"></div>'
-          : '<div class="nw-collapsed"><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}
         <div class="muted">Net worth</div>
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
@@ -797,7 +796,7 @@ function debtList(): Debt[] {
   return out;
 }
 
-type PlanResult = { months: number; interest: number; order: string[]; payoff: Record<string, number>; stuck: boolean };
+type PlanResult = { months: number; interest: number; order: string[]; payoff: Record<string, number>; stuck: boolean; totals: number[] };
 // Month by month: interest accrues, every debt gets its minimum, and everything left over (your extra plus
 // the minimums of debts already paid off) goes to the current target. Avalanche targets the highest rate,
 // snowball the smallest balance. "Minimums only" pays each minimum and never rolls money over.
@@ -807,6 +806,7 @@ function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball'
   const target = [...debts].sort((a, b) => method === 'snowball' ? a.balance - b.balance : (b.apr ?? 0) - (a.apr ?? 0) || a.balance - b.balance);
   const payoff: Record<string, number> = {};
   let interest = 0, month = 0;
+  const totals = [debts.reduce((t, d) => t + d.balance, 0)];
   while ([...bal.values()].some((v) => v > 0.005) && month < 600) {
     month++;
     for (const d of debts) { const b = bal.get(d.id)!; if (b > 0) { const i = (b * (d.apr ?? 0)) / 1200; bal.set(d.id, b + i); interest += i; } }
@@ -814,8 +814,9 @@ function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball'
     for (const d of debts) { const b = bal.get(d.id)!; if (b > 0) { const p = Math.min(d.min ?? 0, b, avail); bal.set(d.id, b - p); avail -= p; } }
     if (method !== 'minimums') for (const d of target) { if (avail <= 0) break; const b = bal.get(d.id)!; if (b > 0) { const p = Math.min(avail, b); bal.set(d.id, b - p); avail -= p; } }
     for (const d of debts) if (bal.get(d.id)! <= 0.005 && payoff[d.id] == null) payoff[d.id] = month;
+    totals.push([...bal.values()].reduce((t, v) => t + Math.max(0, v), 0));
   }
-  return { months: month, interest, order: target.map((d) => d.id), payoff, stuck: month >= 600 };
+  return { months: month, interest, order: target.map((d) => d.id), payoff, stuck: month >= 600, totals };
 }
 
 function debtTabHtml() {
@@ -850,7 +851,12 @@ function debtTabHtml() {
       </div>
       ${!debts.length ? '<p class="muted">No debts to plan. Nice.</p>'
         : !ready ? `<div class="alert"><span>Set the missing interest rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} below to see the plan.</span></div>`
-        : `<div class="plan-cards">${card('avalanche', av!, 'Avalanche', 'Pay the highest interest rate first. Usually saves the most money.')}${card('snowball', sn!, 'Snowball', 'Pay the smallest balance first. Quick wins keep you going.')}</div>`}
+        : `${debtHeroHtml(debts, best === 'snowball' ? sn! : av!, best ?? 'avalanche')}
+           <div class="plan-cards">${card('avalanche', av!, 'Avalanche', 'Pay the highest interest rate first. Usually saves the most money.')}${card('snowball', sn!, 'Snowball', 'Pay the smallest balance first. Quick wins keep you going.')}</div>
+           <div class="row-2 plan-graphs">
+             <div><h3 class="pg-title">Total debt over time</h3>${debtLinesHtml(av!, sn!, mn!)}</div>
+             <div><h3 class="pg-title">Payoff timeline <span class="muted small">(${best === 'snowball' ? 'snowball' : 'avalanche'})</span></h3>${timelineHtml(debts, best === 'snowball' ? sn! : av!)}</div>
+           </div>`}
       <div class="table-wrap"><table class="debt-table">
         <thead><tr><th>Debt</th><th class="r">Balance</th><th class="r">Rate</th><th class="r">Monthly minimum</th><th>Avalanche: order, paid off</th><th>Snowball: order, paid off</th></tr></thead>
         <tbody>${debts.sort((a, b) => (av?.order.indexOf(a.id) ?? 0) - (av?.order.indexOf(b.id) ?? 0)).map((d) => `<tr>
@@ -860,6 +866,57 @@ function debtTabHtml() {
       ${!debtMortgages && all0.some((d) => d.isMortgage) ? `<p class="muted small" style="margin:10px 0 0">Mortgages are left out (usually low rate and long term). Tick “Include mortgages” to add them.</p>` : ''}
       <p class="muted small" style="margin:6px 0 0">Your extra payment plus the minimum of each debt you pay off rolls into the next target. Card minimums marked “est.” are guesses (1% of the balance plus interest, at least $25); click any rate or payment to set your own.</p>
     </section>`;
+}
+
+// Big headline: debt-free date and a progress ring of how much of today's debt goes away in year one.
+function debtHeroHtml(debts: Debt[], r: PlanResult, method: string) {
+  const total = debts.reduce((t, d) => t + d.balance, 0);
+  const afterYear = r.totals[Math.min(12, r.totals.length - 1)] ?? 0;
+  const pct = total ? Math.round(((total - afterYear) / total) * 100) : 0;
+  const C = 2 * Math.PI * 42;
+  return `<div class="debt-hero">
+      <svg class="ring" viewBox="0 0 100 100" role="img" aria-label="${pct}% paid off in the next 12 months">
+        <circle cx="50" cy="50" r="42" class="ring-bg"/><circle cx="50" cy="50" r="42" class="ring-fg" stroke-dasharray="${(C * pct) / 100} ${C}" transform="rotate(-90 50 50)"/>
+        <text x="50" y="48" text-anchor="middle" class="ring-pct">${pct}%</text><text x="50" y="62" text-anchor="middle" class="ring-sub">in 12 months</text></svg>
+      <div><div class="t2-l">Debt-free with ${method}</div>
+        <div class="dh-big">${r.stuck ? 'Not at this pace' : monthYear(addMonthsTo(r.months))}</div>
+        <div class="muted">${r.stuck ? '' : `${spanText(r.months)} from now · ${money(total, 'USD', false)} to pay off · ${money(r.interest, 'USD', false)} interest along the way`}</div>
+        <div class="small" style="margin-top:6px">Focus now: <strong>${esc(debts.find((d) => d.id === r.order.find((id) => (r.payoff[id] ?? 999) > 0))?.name ?? '')}</strong></div></div>
+    </div>`;
+}
+
+// Three lines: avalanche, snowball and minimums only, total debt month by month.
+function debtLinesHtml(av: PlanResult, sn: PlanResult, mn: PlanResult) {
+  const W = 760, H = 300, padL = 54, padR = 8, padT = 10, padB = 22;
+  const n = Math.min(600, Math.max(av.totals.length, sn.totals.length, mn.stuck ? av.totals.length * 1.5 : mn.totals.length));
+  const max = Math.max(...av.totals, 1);
+  const step = niceStep(max);
+  const top = Math.ceil(max / step) * step;
+  const x = (i: number) => padL + ((W - padL - padR) * i) / Math.max(1, n - 1);
+  const y = (v: number) => padT + (H - padT - padB) * (1 - v / top);
+  const line = (t: number[], color: string, dash = '') => `<path d="${t.slice(0, n).map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}" fill="none" stroke="${color}" stroke-width="2.2"${dash ? ` stroke-dasharray="${dash}"` : ''} stroke-linejoin="round"/>`;
+  let grid = '';
+  for (let v = 0; v <= top + 0.001; v += step) grid += `<line class="gridline" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${axisLabel(v)}</text>`;
+  const yrs = Math.ceil(n / 12);
+  let xt = '';
+  for (let k = 0; k <= yrs; k += Math.max(1, Math.ceil(yrs / 6))) xt += `<text x="${x(Math.min(n - 1, k * 12))}" y="${H - 6}" text-anchor="middle">${new Date().getFullYear() + k}</text>`;
+  return `<div class="nw-legend"><span class="lg-key"><i style="background:#257de0"></i>Avalanche</span><span class="lg-key"><i style="background:#f47230"></i>Snowball</span><span class="lg-key"><i style="background:#8a93a3"></i>Minimums only</span></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Total debt over time for each plan">${grid}${xt}
+      ${line(mn.totals, '#8a93a3', '4 4')}${line(sn.totals, '#f47230')}${line(av.totals, '#257de0')}</svg>`;
+}
+
+// One bar per debt: from now until it's paid off, in the order it gets targeted.
+function timelineHtml(debts: Debt[], r: PlanResult) {
+  const end = Math.max(1, ...Object.values(r.payoff));
+  const byOrder = [...debts].sort((a, b) => (r.payoff[a.id] ?? 999) - (r.payoff[b.id] ?? 999));
+  return `<div class="timeline">${byOrder.map((d, i) => {
+    const m = r.payoff[d.id];
+    const pct = m ? Math.max(3, (m / end) * 100) : 100;
+    return `<div class="tl-row"><div class="tl-name"><span class="ord">${i + 1}</span>${esc(d.name)}</div>
+      <div class="tl-track"><div class="tl-bar" style="width:${pct}%;--h:${200 + (i * 37) % 120}"></div></div>
+      <div class="tl-when num">${m ? monthYear(addMonthsTo(m)) : '—'}</div></div>`;
+  }).join('')}</div>
+    <p class="muted small" style="margin:8px 0 0">Each bar runs from today to the month that debt is gone.</p>`;
 }
 
 function wireDebtPlan(main: HTMLElement) {
@@ -1001,7 +1058,7 @@ function renderNetWorthChart() {
     return;
   }
   // Draw at the container's real width so text stays its normal size wherever the chart sits.
-  const W = Math.max(360, Math.round(el.clientWidth || 360)), H = Math.min(280, Math.max(200, Math.round(W * 0.42))), padL = 50, padR = 4, padT = 6, padB = 18;
+  const W = Math.max(320, Math.round(el.clientWidth || 360)), H = Math.min(200, Math.max(150, Math.round(W * 0.36))), padL = 46, padR = 4, padT = 6, padB = 16;
   // The scale fits only the lines that are on, so a few thousand dollars of change is visible
   // even when a house puts net worth in the hundreds of thousands.
   const shown = NW_SERIES.filter((s) => nwShow[s.key]);
@@ -1585,7 +1642,7 @@ function recentHtml() {
       ${[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => `<button class="rpill${recentCat === c ? ' on' : ''}" data-rcat="${esc(c)}">${esc(titleCase(c || null))} <span>${n}</span></button>`).join('')}
     </div>` : '';
   const list = recentCat ? recent.filter((t) => (t.pfc_primary ?? '') === recentCat) : recent;
-  const shown = list;
+  const shown = list.slice(0, 10);   // the 10 biggest
   const rows = shown.map((t) => {
     const inflow = t.amount < 0;
     const a = accts.get(t.account_id);
