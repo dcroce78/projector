@@ -119,8 +119,8 @@ let editingLimit = '';
 let recentAll = false;
 let editingManual = 0;
 let nwRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
-// Chart placement: small (in the Net worth column), wide (full width under the three columns) or hidden.
-let nwView: 'small' | 'wide' | 'hidden' = (localStorage.getItem('projector_nw_view') as 'small' | 'wide' | 'hidden') || 'small';
+// Chart: full width above the net worth numbers, or hidden (remembered per browser).
+let nwView: 'wide' | 'hidden' = localStorage.getItem('projector_nw_view') === 'hidden' ? 'hidden' : 'wide';
 function setNwView(v: typeof nwView) { nwView = v; localStorage.setItem('projector_nw_view', v); hideTip(); render(); }
 const nwShow: Record<'net' | 'assets' | 'debts', boolean> = { net: true, assets: false, debts: false };
 let addManualOpen: '' | 'asset' | 'debt' = '';
@@ -530,20 +530,19 @@ function overviewHtml() {
   const manualSum = (debt: boolean) => dash.manual.filter((m) => (m.kind === 'loan') === debt).reduce((s, m) => s + m.value, 0);
   const assets = sum(['depository', 'investment', 'other']) + manualSum(false);
   const debts = sum(['credit', 'loan']) + manualSum(true);
-  return `<div class="overview">
+  return `${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart wide"></div>' : ''}
+    <div class="overview">
       <div class="ov-net">
         <div class="muted">Net worth</div>
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
         <div class="ov-eq"><span class="muted">Debts</span><span class="num">−${money(debts, 'USD', false)}</span></div>
-        ${nwView === 'small' ? '<div id="nw-chart" class="nw-chart"></div>' : ''}
-        ${nwView === 'hidden' ? '<button class="textbtn nw-show" data-nw-view="small">Show net worth chart</button>' : ''}
+        ${nwView === 'hidden' ? '<button class="textbtn nw-show" data-nw-view="wide">Show net worth chart</button>' : ''}
         ${hidden.length ? `<button class="btn small ghost" id="toggle-hidden" style="margin-top:14px">${showHidden ? 'Stop showing' : 'View'} ${hidden.length} hidden account${hidden.length > 1 ? 's' : ''}</button>` : ''}
       </div>
       ${columnHtml('Assets', ASSET_GROUPS, visible, hidden)}
       ${columnHtml('Debts', DEBT_GROUPS, visible, hidden)}
-    </div>
-    ${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart wide"></div>' : ''}`;
+    </div>`;
 }
 
 function wireManual(root: HTMLElement) {
@@ -619,7 +618,7 @@ function netWorthHistory(): NwPoint[] {
 }
 
 const NW_SERIES = [
-  { key: 'net', label: 'Net worth', color: '#257de0', width: 2.5 },
+  { key: 'net', label: 'Net worth', color: '#0b2545', width: 2.5 },
   { key: 'assets', label: 'Assets', color: '#00b894', width: 2 },
   { key: 'debts', label: 'Debts', color: '#f47230', width: 2 },
 ] as const;
@@ -632,16 +631,14 @@ function renderNetWorthChart() {
   const data = full.slice(-Math.min(full.length, ranges[nwRange] + 1));
   const chips = (Object.keys(ranges) as (keyof typeof ranges)[]).map((r) =>
     `<button class="rchip${r === nwRange ? ' on' : ''}" data-range="${r}" aria-pressed="${r === nwRange}">${r === 'ALL' ? 'All' : r}</button>`).join('')
-    + `<span class="nw-tools"><button class="textbtn" data-nw-view="${nwView === 'wide' ? 'small' : 'wide'}">${nwView === 'wide' ? 'Shrink' : 'Expand'}</button>
-       <button class="textbtn" data-nw-view="hidden">Hide</button></span>`;
+    + `<span class="nw-tools"><button class="textbtn" data-nw-view="hidden">Hide chart</button></span>`;
   if (data.length < 2) {
     el.innerHTML = `<div class="nw-ranges">${chips}</div><p class="muted small">Not enough history yet.</p>`;
     el.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
     el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
     return;
   }
-  const wide = nwView === 'wide';
-  const W = wide ? 1060 : 360, H = wide ? 230 : 170, padL = wide ? 52 : 40, padR = 6, padT = 8, padB = 20;
+  const W = 1060, H = 210, padL = 52, padR = 6, padT = 8, padB = 20;
   // The scale fits only the lines that are on, so a few thousand dollars of change is visible
   // even when a house puts net worth in the hundreds of thousands.
   const shown = NW_SERIES.filter((s) => nwShow[s.key]);
@@ -659,7 +656,10 @@ function renderNetWorthChart() {
   }
   const fmtD = (d: string, yr = false) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) });
   const xl = `<text x="${padL}" y="${H - 4}">${fmtD(data[0].date)}</text><text x="${W - padR}" y="${H - 4}" text-anchor="end">${fmtD(data[data.length - 1].date)}</text>`;
-  const lines = shown.map((s) => `<path d="${data.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.key]).toFixed(1)}`).join('')}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
+  const netPts = data.map((p, i) => `${x(i).toFixed(1)},${y(p.net).toFixed(1)}`);
+  const area = nwShow.net ? `<defs><linearGradient id="nwfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b2545" stop-opacity=".16"/><stop offset="1" stop-color="#0b2545" stop-opacity="0"/></linearGradient></defs>
+    <path d="M${netPts.join('L')}L${x(data.length - 1).toFixed(1)},${H - padB}L${padL},${H - padB}Z" fill="url(#nwfill)"/>` : '';
+  const lines = area + shown.map((s) => `<path d="${data.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.key]).toFixed(1)}`).join('')}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
   const last = data[data.length - 1], first = data[0];
   const change = last.net - first.net;
   el.innerHTML = `
