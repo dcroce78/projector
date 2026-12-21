@@ -646,3 +646,6 @@ th.sorted .sortarrow { color: var(--navy); }
 #debtfree .ring-pct { fill: var(--navy); }
 #debtfree .ring-sub { fill: var(--ink-2); }
 .df-big { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; color: var(--navy); line-height: 1.1; }
+
+.inv-acct { grid-template-columns: 220px 1fr 150px; }
+@media (max-width: 640px) { .inv-acct { grid-template-columns: 110px 1fr 100px; } }

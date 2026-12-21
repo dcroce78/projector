@@ -400,17 +400,17 @@ function render() {
   }
 
   const route = parseRoute();
-  const tab: Tab = route?.kind === 'tab' ? route.id : route ? 'accounts' : 'overview';
+  const tab: Tab = route?.kind === 'tab' ? route.id : route?.kind === 'holding' ? 'investments' : route ? 'accounts' : 'overview';
   renderTabs(tab);
   if (route && route.kind !== 'tab') { renderDetailPage(route); wireAll(main); return; }
 
-  main.innerHTML = brokenHtml() + (tab === 'accounts' ? accountsTabHtml() : tab === 'spending' ? spendingTabHtml() : tab === 'debt' ? debtTabHtml() : overviewTabHtml());
+  main.innerHTML = brokenHtml() + (tab === 'accounts' ? accountsTabHtml() : tab === 'investments' ? investmentsTabHtml() : tab === 'spending' ? spendingTabHtml() : tab === 'debt' ? debtTabHtml() : overviewTabHtml());
   wireAll(main);
 }
 
 // Tabs in the top bar. Account, item and holding pages belong to Accounts.
 function renderTabs(active: Tab) {
-  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['accounts', 'Accounts', '#/accounts'], ['spending', 'Cash flow', '#/cash-flow'], ['debt', 'Debt plan', '#/debt']];
+  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['accounts', 'Accounts', '#/accounts'], ['investments', 'Investments', '#/investments'], ['spending', 'Cash flow', '#/cash-flow'], ['debt', 'Debt plan', '#/debt']];
   $('#tabs').innerHTML = tabs.map(([id, label, href]) => `<a class="tab${id === active ? ' on' : ''}" href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
 }
 
@@ -434,8 +434,33 @@ function overviewTabHtml() {
 }
 
 function accountsTabHtml() {
-  return `<section class="sheet" id="overview">${accountsListHtml()}</section>
-    ${hasHoldings() ? '<section class="sheet" id="holdings"></section>' : ''}`;
+  return `<section class="sheet" id="overview">${accountsListHtml()}</section>`;
+}
+
+// Investments tab: summary, a breakdown by account, then every holding.
+function investmentsTabHtml() {
+  if (!hasHoldings()) return `<section class="sheet"><h2>Investments</h2><p class="muted">No investment holdings yet. Connect a brokerage or retirement account with <strong>+ Add connection</strong>.</p></section>`;
+  const hs = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005);
+  const total = hs.reduce((t, h) => t + (h.value ?? 0), 0);
+  const withCost = hs.filter((h) => h.cost_basis != null);
+  const gain = withCost.reduce((t, h) => t + (h.value ?? 0) - (h.cost_basis ?? 0), 0);
+  const cost = withCost.reduce((t, h) => t + (h.cost_basis ?? 0), 0);
+  const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
+  const byAcct = new Map<string, number>();
+  for (const h of hs) byAcct.set(h.account_id, (byAcct.get(h.account_id) ?? 0) + (h.value ?? 0));
+  const rows = [...byAcct.entries()].sort((a, b) => b[1] - a[1]);
+  const tile = (l: string, v: string, cls = '') => `<div class="tile2"><div class="t2-l">${l}</div><div class="t2-v num ${cls}">${v}</div></div>`;
+  return `<div class="tiles2 hold-tiles">
+      ${tile('Total value', money(total, 'USD', false))}
+      ${tile('Gain or loss', `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain), 'USD', false)}${cost ? ` (${gain >= 0 ? '+' : '−'}${Math.abs((gain / cost) * 100).toFixed(1)}%)` : ''}`, gain >= 0 ? 'in' : 'down')}
+      ${tile('Holdings', String(hs.length))}
+      ${tile('Accounts', String(rows.length))}
+    </div>
+    <section class="sheet"><h2 style="margin-bottom:10px">By account</h2>
+      ${rows.map(([id, v]) => { const a = accts.get(id); return `<div class="cat-row inv-acct"><span>${a ? `<a class="alink" href="#/account/${encodeURIComponent(id)}">${esc(aName(a))}</a>` : ''}</span>
+        <div><div class="cat-fill" style="width:${(v / rows[0][1]) * 100}%"></div></div><span class="amt num">${money(v, 'USD', false)} <span class="muted small">${Math.round((v / total) * 100)}%</span></span></div>`; }).join('')}
+      <p class="muted small" style="margin:8px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p></section>
+    <section class="sheet" id="holdings"></section>`;
 }
 
 function spendingTabHtml() {
@@ -1140,10 +1165,10 @@ function renderNetWorthChart() {
 }
 
 // ---------- account and item pages (#/account/<id>, #/item/<id>) ----------
-type Tab = 'overview' | 'accounts' | 'spending' | 'debt';
+type Tab = 'overview' | 'accounts' | 'investments' | 'spending' | 'debt';
 type Route = { kind: 'account'; id: string } | { kind: 'item'; id: number } | { kind: 'holding'; id: string } | { kind: 'tab'; id: Tab };
 function parseRoute(): Route | null {
-  const t = location.hash.match(/^#\/(accounts|cash-flow|spending|debt)\/?$/);
+  const t = location.hash.match(/^#\/(accounts|investments|cash-flow|spending|debt)\/?$/);
   if (t) return { kind: 'tab', id: (t[1] === 'cash-flow' ? 'spending' : t[1]) as Tab };
   const m = location.hash.match(/^#\/(account|item|holding)\/(.+)$/);
   if (!m) return null;
