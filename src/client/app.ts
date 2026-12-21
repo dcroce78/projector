@@ -2255,7 +2255,7 @@ function bankMenuHtml() {
   for (const a of all.accounts) counts.set(a.item_id, (counts.get(a.item_id) ?? 0) + 1);
   const broken = st.items.some((i) => i.error_code);
   return `<details class="bankmenu">
-    <summary aria-label="Connected banks">${st.items.length > 3 ? `<span class="bm-more">+${st.items.length - 3}</span>` : ''}${st.items.map((i) => `<span class="bm-badge${i.error_code ? ' err' : ''}${liveProgress?.running ? ` sync-${liveProgress.state[i.item_id]?.status ?? 'ok'}` : liveProgress?.state[i.item_id]?.status === 'error' ? ' sync-error' : ''}">${badge(i)}</span>`).join('')}${broken ? '<span class="bm-dot" aria-hidden="true"></span>' : ''}</summary>
+    <summary aria-label="Connected banks (${st.items.length})"><span class="bm-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg><b>${st.items.length}</b></span>${st.items.length > 3 ? `<span class="bm-more">+${st.items.length - 3}</span>` : ''}${st.items.map((i) => `<span class="bm-badge${i.error_code ? ' err' : ''}${liveProgress?.running ? ` sync-${liveProgress.state[i.item_id]?.status ?? 'ok'}` : liveProgress?.state[i.item_id]?.status === 'error' ? ' sync-error' : ''}">${badge(i)}</span>`).join('')}${broken ? '<span class="bm-dot" aria-hidden="true"></span>' : ''}</summary>
     <div class="bm-panel">
       <h3>Connected banks</h3>
       ${st.items.map((i) => {
