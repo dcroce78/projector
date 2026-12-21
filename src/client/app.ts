@@ -42,7 +42,8 @@ type RecurringCfg = {
   dismissed: { stream_key: string; label: string | null }[];
 };
 type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan'; name: string; value: number; updated_at: string };
-type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[] };
+type Snapshot = { account_id: string; date: string; balance: number | null };
+type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[] };
 
 // ---------- helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -105,7 +106,7 @@ const hideTip = () => (tip().hidden = true);
 
 // ---------- state ----------
 let st: Status;
-let dash: Dashboard = { accounts: [], transactions: [], liabilities: [], holdings: [], manual: [] };
+let dash: Dashboard = { accounts: [], transactions: [], liabilities: [], holdings: [], manual: [], snapshots: [] };
 let all: Dashboard = dash; // everything, including hidden accounts (only the Accounts section uses it)
 let showHidden = false;
 let selectedMonth = '';
@@ -117,6 +118,8 @@ const addOpen: Record<string, boolean> = { bills: false, income: false };
 let editingLimit = '';
 let recentAll = false;
 let editingManual = 0;
+let nwRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
+const nwShow: Record<'net' | 'assets' | 'debts', boolean> = { net: true, assets: false, debts: false };
 let addManualOpen: '' | 'asset' | 'debt' = '';
 let openStream = '';   // recurring item whose payment history is expanded
 let txMonth = iso(new Date()).slice(0, 7);
@@ -272,6 +275,7 @@ async function refreshAll() {
     liabilities: all.liabilities.filter((l) => visible.has(l.account_id)),
     holdings: all.holdings.filter((h) => visible.has(h.account_id)),
     manual: all.manual ?? [],
+    snapshots: (all.snapshots ?? []).filter((x) => visible.has(x.account_id)),
   };
   const dismissed = new Set(recurringCfg.dismissed.map((d) => d.stream_key));
   detected = detectStreams(dash.transactions);
@@ -378,6 +382,7 @@ function render() {
   menu.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((x) => (x.onclick = () => removeItem(x.dataset.remove!, x.dataset.name!)));
   wireCredit();
   wireManual(main);
+  renderNetWorthChart();
   const rm = document.getElementById('recent-more');
   if (rm) rm.onclick = () => { recentAll = !recentAll; $('#recent').innerHTML = recentHtml(); render(); };
   renderCalendar();
@@ -527,6 +532,7 @@ function overviewHtml() {
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
         <div class="ov-eq"><span class="muted">Debts</span><span class="num">−${money(debts, 'USD', false)}</span></div>
+        <div id="nw-chart" class="nw-chart"></div>
         ${hidden.length ? `<button class="btn small ghost" id="toggle-hidden" style="margin-top:14px">${showHidden ? 'Stop showing' : 'View'} ${hidden.length} hidden account${hidden.length > 1 ? 's' : ''}</button>` : ''}
       </div>
       ${columnHtml('Assets', ASSET_GROUPS, visible, hidden)}
@@ -559,6 +565,125 @@ function wireManual(root: HTMLElement) {
     editingManual = 0;
     mutate(`/api/manual/${x.dataset.delManual}`, 'DELETE', undefined, `Deleted ${x.dataset.name}.`);
   }));
+}
+
+// ---------- net worth over time ----------
+// Banks only report today's balance, so past days are rebuilt from transactions: walking back
+// from today, a checking balance was higher before each purchase, a card balance lower.
+// Days with a recorded snapshot (saved on every Refresh) use the real balance instead.
+// Investments and things you entered by hand have no history, so they stay flat.
+type NwPoint = { date: string; assets: number; debts: number; net: number };
+
+function netWorthHistory(): NwPoint[] {
+  const today = todayIso();
+  const posted = dash.transactions.filter((t) => !t.pending);
+  if (!dash.accounts.length) return [];
+  const earliest = posted.reduce((m, t) => (t.date < m ? t.date : m), today);
+  const byAcctDay = new Map<string, Map<string, number>>();
+  for (const t of posted) {
+    const m = byAcctDay.get(t.account_id) ?? byAcctDay.set(t.account_id, new Map()).get(t.account_id)!;
+    m.set(t.date, (m.get(t.date) ?? 0) + t.amount);
+  }
+  const snaps = new Map(dash.snapshots.filter((x) => x.balance != null).map((x) => [`${x.account_id}|${x.date}`, x.balance as number]));
+  const manualAssets = dash.manual.filter((m) => m.kind !== 'loan').reduce((t, m) => t + m.value, 0);
+  const manualDebts = dash.manual.filter((m) => m.kind === 'loan').reduce((t, m) => t + m.value, 0);
+  const isDebt = (a: Account) => a.type === 'credit' || a.type === 'loan';
+
+  const days: string[] = [];
+  for (let d = toDate(today); iso(d) >= earliest; d = new Date(d.getTime() - 86_400_000)) days.push(iso(d));
+  const after = new Map<string, number>(); // per account: sum of amounts dated after the current day
+  const out: NwPoint[] = [];
+  for (const day of days) {
+    let assets = manualAssets, debts = manualDebts;
+    for (const a of dash.accounts) {
+      const cur = a.current_balance ?? 0;
+      const sum = after.get(a.account_id) ?? 0;
+      // Plaid amounts: positive = money out. Asset balance before an outflow was higher; owed balance lower.
+      let v = a.type === 'investment' ? cur : isDebt(a) ? cur - sum : cur + sum;
+      v = snaps.get(`${a.account_id}|${day}`) ?? v;
+      if (isDebt(a)) debts += v; else assets += v;
+    }
+    out.push({ date: day, assets, debts, net: assets - debts });
+    for (const a of dash.accounts) {
+      const amt = byAcctDay.get(a.account_id)?.get(day);
+      if (amt) after.set(a.account_id, (after.get(a.account_id) ?? 0) + amt);
+    }
+  }
+  return out.reverse();
+}
+
+const NW_SERIES = [
+  { key: 'net', label: 'Net worth', color: '#257de0', width: 2.5 },
+  { key: 'assets', label: 'Assets', color: '#00b894', width: 2 },
+  { key: 'debts', label: 'Debts', color: '#f47230', width: 2 },
+] as const;
+
+function renderNetWorthChart() {
+  const el = document.getElementById('nw-chart');
+  if (!el) return;
+  const full = netWorthHistory();
+  const ranges = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, ALL: Infinity } as const;
+  const data = full.slice(-Math.min(full.length, ranges[nwRange] + 1));
+  const chips = (Object.keys(ranges) as (keyof typeof ranges)[]).map((r) =>
+    `<button class="rchip${r === nwRange ? ' on' : ''}" data-range="${r}" aria-pressed="${r === nwRange}">${r === 'ALL' ? 'All' : r}</button>`).join('');
+  if (data.length < 2) {
+    el.innerHTML = `<div class="nw-ranges">${chips}</div><p class="muted small">Not enough history yet.</p>`;
+    return;
+  }
+  const W = 360, H = 170, padL = 40, padR = 6, padT = 8, padB = 20;
+  // The scale fits only the lines that are on, so a few thousand dollars of change is visible
+  // even when a house puts net worth in the hundreds of thousands.
+  const shown = NW_SERIES.filter((s) => nwShow[s.key]);
+  const vals = data.flatMap((p) => shown.map((s) => p[s.key]));
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max((hi - lo) * 0.08, Math.abs(hi) * 0.002, 1);
+  lo -= pad; hi += pad;
+  const step = niceStep(hi - lo);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const x = (i: number) => padL + ((W - padL - padR) * i) / (data.length - 1);
+  const y = (v: number) => padT + ((H - padT - padB) * (hi - v)) / (hi - lo);
+  let grid = '';
+  for (let v = lo; v <= hi + 0.001; v += step) {
+    grid += `<line class="gridline${Math.abs(v) < 0.001 ? ' zero' : ''}" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`;
+  }
+  const fmtD = (d: string, yr = false) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) });
+  const xl = `<text x="${padL}" y="${H - 4}">${fmtD(data[0].date)}</text><text x="${W - padR}" y="${H - 4}" text-anchor="end">${fmtD(data[data.length - 1].date)}</text>`;
+  const lines = shown.map((s) => `<path d="${data.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.key]).toFixed(1)}`).join('')}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
+  const last = data[data.length - 1], first = data[0];
+  const change = last.net - first.net;
+  el.innerHTML = `
+    <div class="nw-ranges" role="group" aria-label="Time range">${chips}</div>
+    <div class="nw-legend" role="group" aria-label="Lines to show">${NW_SERIES.map((s) => `<button class="nw-key${nwShow[s.key] ? ' on' : ''}" data-key="${s.key}" aria-pressed="${nwShow[s.key]}"><i style="background:${s.color}"></i>${s.label}</button>`).join('')}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Net worth, assets and debts from ${fmtD(first.date, true)} to ${fmtD(last.date, true)}">
+      ${grid}${xl}${lines}
+      <line class="nw-cross" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"/>
+      ${shown.map((s) => `<circle class="nw-dot" data-k="${s.key}" r="3.5" fill="${s.color}" stroke="#fff" stroke-width="2" visibility="hidden"/>`).join('')}
+      <rect class="nw-hit" x="${padL}" y="${padT}" width="${W - padL - padR}" height="${H - padT - padB}" fill="transparent"/>
+    </svg>
+    <div class="nw-change small"><span class="muted">${nwRange === 'ALL' ? 'Since ' + fmtD(first.date, true) : 'Over ' + ({ '1M': '1 month', '3M': '3 months', '6M': '6 months', '1Y': '1 year' } as Record<string, string>)[nwRange]}:</span>
+      <strong class="num ${change >= 0 ? 'in' : 'down'}">${change >= 0 ? '▲' : '▼'} ${money(Math.abs(change), 'USD', false)}</strong></div>
+    <p class="muted small nw-note">Past days are rebuilt from transactions. Investments and homes show today’s value.</p>`;
+  el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
+  el.querySelectorAll<HTMLButtonElement>('[data-key]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.key as keyof typeof nwShow;
+    nwShow[k] = !nwShow[k];
+    if (!Object.values(nwShow).some(Boolean)) nwShow.net = true; // always keep one line
+    renderNetWorthChart();
+  }));
+  const svg = el.querySelector('svg')!;
+  const cross = svg.querySelector<SVGLineElement>('.nw-cross')!;
+  const dots = svg.querySelectorAll<SVGCircleElement>('.nw-dot');
+  const hit = svg.querySelector<SVGRectElement>('.nw-hit')!;
+  hit.addEventListener('mousemove', (e) => {
+    const r = svg.getBoundingClientRect();
+    const sx = ((e.clientX - r.left) / r.width) * W;
+    const i = Math.max(0, Math.min(data.length - 1, Math.round(((sx - padL) / (W - padL - padR)) * (data.length - 1))));
+    const p = data[i];
+    cross.setAttribute('x1', String(x(i))); cross.setAttribute('x2', String(x(i))); cross.setAttribute('visibility', 'visible');
+    dots.forEach((d) => { d.setAttribute('cx', String(x(i))); d.setAttribute('cy', String(y(p[d.dataset.k as 'net']))); d.setAttribute('visibility', 'visible'); });
+    showTip(e, `<strong>${fmtD(p.date, true)}</strong><br>${shown.map((s) => `<span style="color:${s.color}">●</span> ${s.label}: ${money(p[s.key], 'USD', false)}`).join('<br>')}`);
+  });
+  hit.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); });
 }
 
 // ---------- credit usage ----------

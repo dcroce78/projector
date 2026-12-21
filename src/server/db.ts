@@ -97,6 +97,15 @@ CREATE TABLE IF NOT EXISTS account_prefs (
   hidden     INTEGER
 );
 
+-- Real balances recorded on each sync (one row per account per day), so the net worth
+-- chart becomes exact over time instead of reconstructed from transactions.
+CREATE TABLE IF NOT EXISTS balance_snapshots (
+  account_id TEXT NOT NULL,
+  date       TEXT NOT NULL,
+  balance    REAL,
+  PRIMARY KEY (account_id, date)
+);
+
 -- Recurring bills: ones you add yourself, and detected ones you removed.
 CREATE TABLE IF NOT EXISTS recurring_custom (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

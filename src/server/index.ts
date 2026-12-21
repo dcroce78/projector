@@ -420,12 +420,14 @@ app.get('/api/dashboard', (_req, res) => {
     SELECT transaction_id, account_id, date, amount, currency, name, merchant_name, pfc_primary, pfc_detailed,
            pfc_confidence, pending, payment_channel, logo_url
     FROM transactions WHERE date >= ? ORDER BY date DESC, transaction_id`).all(since.toISOString().slice(0, 10));
+  // Note: transactions older than 25 months aren't sent; the net worth chart's "All" covers what is.
   const liabilities = (db.prepare('SELECT account_id, kind, data FROM liabilities').all() as { account_id: string; kind: string; data: string }[]).map(
     (l) => ({ account_id: l.account_id, kind: l.kind, ...JSON.parse(l.data) }),
   );
   const holdings = db.prepare('SELECT account_id, security_id, name, ticker, type, quantity, price, value, cost_basis, currency FROM holdings ORDER BY value DESC').all();
   const manual = db.prepare('SELECT id, kind, name, value, updated_at FROM manual_items ORDER BY kind, name').all();
-  res.json({ accounts, transactions, liabilities, holdings, manual });
+  const snapshots = db.prepare('SELECT account_id, date, balance FROM balance_snapshots ORDER BY date').all();
+  res.json({ accounts, transactions, liabilities, holdings, manual, snapshots });
 });
 
 // ---------- static frontend ----------

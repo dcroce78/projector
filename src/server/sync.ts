@@ -119,7 +119,10 @@ function saveAccounts(itemId: string, accounts: AccountBase[]) {
       mask = excluded.mask, type = excluded.type, subtype = excluded.subtype, current_balance = excluded.current_balance,
       available_balance = excluded.available_balance, credit_limit = excluded.credit_limit,
       currency = excluded.currency, updated_at = excluded.updated_at`);
+  const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD in the server's time zone
+  const snap = db.prepare('INSERT OR REPLACE INTO balance_snapshots (account_id, date, balance) VALUES (?, ?, ?)');
   tx(() => {
+    for (const a of accounts) snap.run(a.account_id, today, a.balances.current ?? null);
     const ids = accounts.map((a) => a.account_id);
     // account_ids can change (rename, token rotation): drop ones this Item no longer reports.
     const existing = db.prepare('SELECT account_id FROM accounts WHERE item_id = ?').all(itemId) as { account_id: string }[];

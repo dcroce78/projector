@@ -158,6 +158,24 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > * { min-width: 0; }
 .topbar .btn.topadd { background: #fff; color: var(--navy); padding: 7px 12px; }
 .topbar .btn.topadd:hover:not(:disabled) { background: #e8eef7; }
 
+/* ---------- net worth chart ---------- */
+.nw-chart { margin-top: 12px; }
+.nw-ranges { display: flex; gap: 4px; margin-bottom: 8px; }
+.rchip { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--rule); background: none; color: var(--ink-2); cursor: pointer; }
+.rchip:hover { color: var(--ink); }
+.rchip.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.nw-legend { display: flex; gap: 4px; margin-bottom: 4px; flex-wrap: wrap; }
+.nw-key { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--ink-3); cursor: pointer; }
+.nw-key i { opacity: .35; }
+.nw-key.on { color: var(--ink); border-color: var(--rule); }
+.nw-key.on i { opacity: 1; }
+.nw-legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.gridline.zero { stroke: var(--ink-3); }
+.nw-cross { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.nw-change { margin-top: 2px; }
+.nw-change .down { color: var(--alert); }
+.nw-note { margin: 4px 0 0; font-size: 11.5px; }
+
 /* ---------- things you track by hand ---------- */
 .micon { flex: none; width: 22px; height: 22px; display: inline-grid; place-items: center; color: var(--navy); }
 .micon svg, .kind svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -223,7 +241,7 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > * { min-width: 0; }
 .grid { gap: 3px; }
 .bd { min-height: 58px; padding: 5px 6px; border-radius: 7px; background: var(--sheet-2); border: 1px solid transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bd.blank { background: none; cursor: default; }
-.bd.future { background: var(--sheet); border-color: var(--rule); }
+/* every day in a month looks the same; only today is marked */
 .bd:hover:not(.blank) { border-color: var(--ink-3); }
 .bd.selected { border-color: var(--navy); }
 .bd .d { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
