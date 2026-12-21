@@ -119,6 +119,9 @@ let editingLimit = '';
 let recentAll = false;
 let editingManual = 0;
 let nwRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
+// Chart placement: small (in the Net worth column), wide (full width under the three columns) or hidden.
+let nwView: 'small' | 'wide' | 'hidden' = (localStorage.getItem('projector_nw_view') as 'small' | 'wide' | 'hidden') || 'small';
+function setNwView(v: typeof nwView) { nwView = v; localStorage.setItem('projector_nw_view', v); hideTip(); render(); }
 const nwShow: Record<'net' | 'assets' | 'debts', boolean> = { net: true, assets: false, debts: false };
 let addManualOpen: '' | 'asset' | 'debt' = '';
 let openStream = '';   // recurring item whose payment history is expanded
@@ -383,6 +386,7 @@ function render() {
   wireCredit();
   wireManual(main);
   renderNetWorthChart();
+  main.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
   const rm = document.getElementById('recent-more');
   if (rm) rm.onclick = () => { recentAll = !recentAll; $('#recent').innerHTML = recentHtml(); render(); };
   renderCalendar();
@@ -532,12 +536,14 @@ function overviewHtml() {
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
         <div class="ov-eq"><span class="muted">Debts</span><span class="num">−${money(debts, 'USD', false)}</span></div>
-        <div id="nw-chart" class="nw-chart"></div>
+        ${nwView === 'small' ? '<div id="nw-chart" class="nw-chart"></div>' : ''}
+        ${nwView === 'hidden' ? '<button class="textbtn nw-show" data-nw-view="small">Show net worth chart</button>' : ''}
         ${hidden.length ? `<button class="btn small ghost" id="toggle-hidden" style="margin-top:14px">${showHidden ? 'Stop showing' : 'View'} ${hidden.length} hidden account${hidden.length > 1 ? 's' : ''}</button>` : ''}
       </div>
       ${columnHtml('Assets', ASSET_GROUPS, visible, hidden)}
       ${columnHtml('Debts', DEBT_GROUPS, visible, hidden)}
-    </div>`;
+    </div>
+    ${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart wide"></div>' : ''}`;
 }
 
 function wireManual(root: HTMLElement) {
@@ -625,12 +631,17 @@ function renderNetWorthChart() {
   const ranges = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, ALL: Infinity } as const;
   const data = full.slice(-Math.min(full.length, ranges[nwRange] + 1));
   const chips = (Object.keys(ranges) as (keyof typeof ranges)[]).map((r) =>
-    `<button class="rchip${r === nwRange ? ' on' : ''}" data-range="${r}" aria-pressed="${r === nwRange}">${r === 'ALL' ? 'All' : r}</button>`).join('');
+    `<button class="rchip${r === nwRange ? ' on' : ''}" data-range="${r}" aria-pressed="${r === nwRange}">${r === 'ALL' ? 'All' : r}</button>`).join('')
+    + `<span class="nw-tools"><button class="textbtn" data-nw-view="${nwView === 'wide' ? 'small' : 'wide'}">${nwView === 'wide' ? 'Shrink' : 'Expand'}</button>
+       <button class="textbtn" data-nw-view="hidden">Hide</button></span>`;
   if (data.length < 2) {
     el.innerHTML = `<div class="nw-ranges">${chips}</div><p class="muted small">Not enough history yet.</p>`;
+    el.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
+    el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
     return;
   }
-  const W = 360, H = 170, padL = 40, padR = 6, padT = 8, padB = 20;
+  const wide = nwView === 'wide';
+  const W = wide ? 1060 : 360, H = wide ? 230 : 170, padL = wide ? 52 : 40, padR = 6, padT = 8, padB = 20;
   // The scale fits only the lines that are on, so a few thousand dollars of change is visible
   // even when a house puts net worth in the hundreds of thousands.
   const shown = NW_SERIES.filter((s) => nwShow[s.key]);
@@ -663,6 +674,7 @@ function renderNetWorthChart() {
     <div class="nw-change small"><span class="muted">${nwRange === 'ALL' ? 'Since ' + fmtD(first.date, true) : 'Over ' + ({ '1M': '1 month', '3M': '3 months', '6M': '6 months', '1Y': '1 year' } as Record<string, string>)[nwRange]}:</span>
       <strong class="num ${change >= 0 ? 'in' : 'down'}">${change >= 0 ? '▲' : '▼'} ${money(Math.abs(change), 'USD', false)}</strong></div>
     <p class="muted small nw-note">Past days are rebuilt from transactions. Investments and homes show today’s value.</p>`;
+  el.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
   el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
   el.querySelectorAll<HTMLButtonElement>('[data-key]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.key as keyof typeof nwShow;

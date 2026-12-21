@@ -160,7 +160,12 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > * { min-width: 0; }
 
 /* ---------- net worth chart ---------- */
 .nw-chart { margin-top: 12px; }
-.nw-ranges { display: flex; gap: 4px; margin-bottom: 8px; }
+.nw-ranges { display: flex; gap: 4px; margin-bottom: 8px; align-items: center; flex-wrap: wrap; }
+.nw-tools { margin-left: auto; display: flex; gap: 10px; font-size: 12.5px; }
+.nw-tools .textbtn { color: var(--ink-2); }
+.nw-tools .textbtn:hover { color: var(--navy); }
+.nw-chart.wide { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.nw-show { margin-top: 12px; font-size: 13px; }
 .rchip { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--rule); background: none; color: var(--ink-2); cursor: pointer; }
 .rchip:hover { color: var(--ink); }
 .rchip.on { background: var(--navy); border-color: var(--navy); color: #fff; }
