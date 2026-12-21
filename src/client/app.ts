@@ -437,6 +437,35 @@ function accountsTabHtml() {
   return `<section class="sheet" id="overview">${accountsListHtml()}</section>`;
 }
 
+// Donut of value by account. Three colors at most (the limit that stays colorblind-safe for a pie);
+// anything past the top three is grouped as Other. Every slice is also named in the legend.
+const DONUT_COLORS = ['#257de0', '#f47230', '#00b894'];
+function donutHtml(parts: [string, number, string][], total: number) {
+  const top = parts.slice(0, 3);
+  const rest = parts.slice(3).reduce((t, p) => t + p[1], 0);
+  const slices: [string, number, string | null, string][] = top.map((p, i) => [p[0], p[1], p[2], DONUT_COLORS[i]]);
+  // One leftover account keeps its own name; two or more become "Other".
+  if (rest > 0) slices.push(parts.length === 4 ? [parts[3][0], rest, parts[3][2], '#8a93a3'] : [`Other (${parts.length - 3} accounts)`, rest, null, '#8a93a3']);
+  const R = 70, r = 46, cx = 90, cy = 90;
+  let ang = -Math.PI / 2;
+  const arcs = slices.map(([label, v, , color]) => {
+    const frac = total ? v / total : 0;
+    const a0 = ang, a1 = ang + frac * Math.PI * 2;
+    ang = a1;
+    if (frac >= 0.9999) return `<circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" fill="none" stroke="${color}" stroke-width="${R - r}"><title>${esc(label)}</title></circle>`;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const p = (rad: number, a: number) => `${(cx + rad * Math.cos(a)).toFixed(2)},${(cy + rad * Math.sin(a)).toFixed(2)}`;
+    return `<path class="slice" d="M${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} L${p(r, a1)} A${r},${r} 0 ${large} 0 ${p(r, a0)} Z" fill="${color}" data-tip="${esc(label)}: ${esc(money(v, 'USD', false))} (${Math.round(frac * 100)}%)"/>`;
+  }).join('');
+  return `<div class="donut-wrap">
+      <svg viewBox="0 0 180 180" class="donut" role="img" aria-label="Investments by account">${arcs}
+        <text x="${cx}" y="${cy - 2}" text-anchor="middle" class="d-total">${esc(compact(total))}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="d-sub">total</text></svg>
+      <div class="d-legend">${slices.map(([label, v, id, color]) => `<div class="d-row"><i style="background:${color}"></i>
+        <span class="d-name">${id ? `<a class="alink" href="#/account/${encodeURIComponent(id)}">${esc(label)}</a>` : esc(label)}</span>
+        <span class="num">${money(v, 'USD', false)}</span><span class="num muted">${total ? Math.round((v / total) * 100) : 0}%</span></div>`).join('')}</div>
+    </div>`;
+}
+
 // Investments tab: summary, a breakdown by account, then every holding.
 function investmentsTabHtml() {
   if (!hasHoldings()) return `<section class="sheet"><h2>Investments</h2><p class="muted">No investment holdings yet. Connect a brokerage or retirement account with <strong>+ Add connection</strong>.</p></section>`;
@@ -456,10 +485,8 @@ function investmentsTabHtml() {
       ${tile('Holdings', String(hs.length))}
       ${tile('Accounts', String(rows.length))}
     </div>
-    <section class="sheet"><h2 style="margin-bottom:10px">By account</h2>
-      ${rows.map(([id, v]) => { const a = accts.get(id); return `<div class="cat-row inv-acct"><span>${a ? `<a class="alink" href="#/account/${encodeURIComponent(id)}">${esc(aName(a))}</a>` : ''}</span>
-        <div><div class="cat-fill" style="width:${(v / rows[0][1]) * 100}%"></div></div><span class="amt num">${money(v, 'USD', false)} <span class="muted small">${Math.round((v / total) * 100)}%</span></span></div>`; }).join('')}
-      <p class="muted small" style="margin:8px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p></section>
+    <section class="sheet"><h2 style="margin-bottom:10px">By account</h2>${donutHtml(rows.map(([id, v]) => [accts.get(id) ? aName(accts.get(id)!) : 'Account', v, id]), total)}
+      <p class="muted small" style="margin:10px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p></section>
     <section class="sheet" id="holdings"></section>`;
 }
 
@@ -496,6 +523,7 @@ function wireAll(main: HTMLElement) {
   if (document.getElementById('monthly')) renderMonthly();
   if (document.getElementById('categories')) renderCategories();
   if (document.getElementById('holdings')) renderHoldings();
+  main.querySelectorAll<SVGPathElement>('.slice').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, el.dataset.tip ?? '')); el.addEventListener('mouseleave', hideTip); });
   if (document.getElementById('txns') && !parseRoute()?.kind.match(/account/)) renderTxns();
   if (document.getElementById('debtplan')) wireDebtPlan(main);
 }
@@ -821,7 +849,7 @@ function debtList(): Debt[] {
   return out;
 }
 
-type PlanResult = { months: number; interest: number; order: string[]; payoff: Record<string, number>; stuck: boolean; totals: number[] };
+type PlanResult = { months: number; interest: number; order: string[]; payoff: Record<string, number>; stuck: boolean; totals: number[]; after12: Record<string, number> };
 // Month by month: interest accrues, every debt gets its minimum, and everything left over (your extra plus
 // the minimums of debts already paid off) goes to the current target. Avalanche targets the highest rate,
 // snowball the smallest balance. "Minimums only" pays each minimum and never rolls money over.
@@ -832,6 +860,7 @@ function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball'
   const payoff: Record<string, number> = {};
   let interest = 0, month = 0;
   const totals = [debts.reduce((t, d) => t + d.balance, 0)];
+  const after12: Record<string, number> = {};   // each debt's balance a year from now
   while ([...bal.values()].some((v) => v > 0.005) && month < 600) {
     month++;
     for (const d of debts) { const b = bal.get(d.id)!; if (b > 0) { const i = (b * (d.apr ?? 0)) / 1200; bal.set(d.id, b + i); interest += i; } }
@@ -840,8 +869,10 @@ function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball'
     if (method !== 'minimums') for (const d of target) { if (avail <= 0) break; const b = bal.get(d.id)!; if (b > 0) { const p = Math.min(avail, b); bal.set(d.id, b - p); avail -= p; } }
     for (const d of debts) if (bal.get(d.id)! <= 0.005 && payoff[d.id] == null) payoff[d.id] = month;
     totals.push([...bal.values()].reduce((t, v) => t + Math.max(0, v), 0));
+    if (month === 12) for (const [id, v] of bal) after12[id] = Math.max(0, v);
   }
-  return { months: month, interest, order: target.map((d) => d.id), payoff, stuck: month >= 600, totals };
+  if (month < 12) for (const [id, v] of bal) after12[id] = Math.max(0, v);
+  return { months: month, interest, order: target.map((d) => d.id), payoff, stuck: month >= 600, totals, after12 };
 }
 
 function debtTabHtml() {
@@ -894,23 +925,34 @@ function debtTabHtml() {
 // Overview card: the debt plan in one glance.
 function debtFreeCardHtml() {
   const debts = debtList();
-  const head = `<div class="sheet-head"><h2>Debt-free</h2><a class="textbtn small" href="#/debt">Debt plan</a></div>`;
+  const head = `<div class="sheet-head"><h2>Debt plan</h2><a class="textbtn small" href="#/debt">Details</a></div>`;
   if (!debts.length) return `${head}<p class="muted">No debts. Nothing to plan.</p>`;
   const missing = debts.filter((d) => d.apr == null || d.min == null);
-  if (missing.length) return `${head}<p class="muted small" style="margin:0 0 10px">Set the missing rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} to see when you’ll be debt-free.</p><a class="btn small primary" href="#/debt">Open Debt plan</a>`;
+  if (missing.length) return `${head}<p class="muted small" style="margin:0 0 10px">Set the missing rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} to see your goals.</p><a class="btn small primary" href="#/debt">Open Debt plan</a>`;
   const av = simulate(debts, debtExtra, 'avalanche'), sn = simulate(debts, debtExtra, 'snowball');
   const r = av.interest <= sn.interest ? av : sn;
-  const total = debts.reduce((t, d) => t + d.balance, 0);
-  const pct = total ? Math.round(((total - (r.totals[Math.min(12, r.totals.length - 1)] ?? 0)) / total) * 100) : 0;
-  const focus = debts.find((d) => d.id === r.order.find((id) => (r.payoff[id] ?? 999) > 0));
+  // Two goals from the same plan: everything but mortgages, then everything.
+  const consumer = debts.filter((d) => !d.isMortgage);
+  const goals: [string, string, Debt[], number | null][] = [
+    ['Debt-free except mortgages', 'Cards, car and other loans', consumer, consumer.length ? Math.max(...consumer.map((d) => r.payoff[d.id] ?? Infinity)) : null],
+    ['Completely debt-free', 'Mortgages included', debts, r.stuck ? Infinity : r.months],
+  ];
   const C = 2 * Math.PI * 42;
-  return `${head}<div class="df-wrap">
-      <svg class="ring df-ring" viewBox="0 0 100 100" role="img" aria-label="${pct}% paid off in 12 months"><circle cx="50" cy="50" r="42" class="ring-bg"/><circle cx="50" cy="50" r="42" class="ring-fg" stroke-dasharray="${(C * pct) / 100} ${C}" transform="rotate(-90 50 50)"/>
-        <text x="50" y="50" text-anchor="middle" class="ring-pct">${pct}%</text><text x="50" y="63" text-anchor="middle" class="ring-sub">in 12 months</text></svg>
-      <div><div class="df-big">${r.stuck ? 'Not at this pace' : monthYear(addMonthsTo(r.months))}</div>
-        <div class="muted small">${r.stuck ? '' : `${spanText(r.months)} · ${money(total, 'USD', false)} to go · with ${money(debtExtra, 'USD', false)}/mo extra`}</div>
-        ${focus ? `<div class="small" style="margin-top:8px">Focus now: <strong>${esc(focus.name)}</strong>${focus.apr != null ? ` <span class="muted">(${focus.apr}%)</span>` : ''}</div>` : ''}</div>
-    </div>`;
+  const goal = ([title, sub, list, m]: (typeof goals)[number]) => {
+    if (!list.length || m == null) return '';
+    const start = list.reduce((t, d) => t + d.balance, 0);
+    // Share of this goal's balance paid down over the next 12 months.
+    const left = list.reduce((t, d) => t + (r.after12[d.id] ?? d.balance), 0);
+    const pct = start ? Math.min(100, Math.round(((start - left) / start) * 100)) : 0;
+    return `<div class="goal">
+      <svg class="ring df-ring" viewBox="0 0 100 100" role="img" aria-label="${pct}% of these debts paid off within 12 months"><circle cx="50" cy="50" r="42" class="ring-bg"/><circle cx="50" cy="50" r="42" class="ring-fg" stroke-dasharray="${(C * pct) / 100} ${C}" transform="rotate(-90 50 50)"/>
+        <text x="50" y="55" text-anchor="middle" class="ring-pct">${pct}%</text></svg>
+      <div><div class="t2-l">${title}</div><div class="df-big">${m === Infinity ? 'Not at this pace' : monthYear(addMonthsTo(m))}</div>
+        <div class="muted small">${m === Infinity ? sub : `${spanText(m)} · ${money(start, 'USD', false)} · ${sub.toLowerCase()}`}</div></div></div>`;
+  };
+  const focus = debts.find((d) => d.id === r.order.find((id) => (r.payoff[id] ?? 999) > 0));
+  return `${head}<div class="goals">${goals.map(goal).join('')}</div>
+    <div class="small muted" style="margin-top:10px">Ring = share paid off in the next 12 months · with ${money(debtExtra, 'USD', false)}/mo extra${focus ? ` · focus now: <strong style="color:var(--ink)">${esc(focus.name)}</strong>${focus.apr != null ? ` (${focus.apr}%)` : ''}` : ''}</div>`;
 }
 
 // Big headline: debt-free date and a progress ring of how much of today's debt goes away in year one.
