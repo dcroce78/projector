@@ -638,3 +638,11 @@ th.sorted .sortarrow { color: var(--navy); }
 .tl-bar { height: 100%; border-radius: 99px; background: linear-gradient(90deg, hsl(var(--h) 70% 55%), hsl(var(--h) 65% 40%)); }
 .tl-when { text-align: right; color: var(--ink-2); }
 @media (max-width: 640px) { .debt-hero { flex-direction: column; align-items: flex-start; } .dh-big { font-size: 30px; } }
+
+/* overview debt-free card (light background version of the ring) */
+.df-wrap { display: flex; gap: 18px; align-items: center; }
+.df-ring { width: 96px; height: 96px; }
+#debtfree .ring-bg { stroke: var(--sheet-2); }
+#debtfree .ring-pct { fill: var(--navy); }
+#debtfree .ring-sub { fill: var(--ink-2); }
+.df-big { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; color: var(--navy); line-height: 1.1; }

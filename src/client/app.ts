@@ -421,9 +421,8 @@ function overviewTabHtml() {
       <div class="col-main">
         <section class="sheet" id="overview">${overviewHtml()}</section>
         <div class="row-2">
-          <section class="sheet" id="nwchart-card">${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart"></div>'
-            : '<div class="nw-collapsed"><span class="muted small" style="margin-right:auto">Net worth over time</span><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}</section>
           <section class="sheet" id="upcoming">${upcomingHtml()}</section>
+          <section class="sheet" id="debtfree">${debtFreeCardHtml()}</section>
         </div>
       </div>
       <aside class="col-side">
@@ -678,6 +677,8 @@ function overviewHtml() {
   // The chart sits in the Net worth column, above the number. Show and Hide share one spot.
   return `<div class="overview">
       <div class="ov-net">
+        ${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart"></div>'
+          : '<div class="nw-collapsed"><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}
         <div class="muted">Net worth</div>
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
@@ -760,7 +761,6 @@ function accountsListHtml() {
 // ---------- Debt plan ----------
 type Debt = { id: string; kind: 'acct' | 'manual'; name: string; sub: string; balance: number; apr: number | null; aprSrc: string; min: number | null; minSrc: string; isMortgage: boolean };
 let debtExtra = Number(localStorage.getItem('projector_debt_extra') ?? 200) || 0;
-let debtMortgages = localStorage.getItem('projector_debt_mortgages') === '1';
 
 function debtList(): Debt[] {
   const items = itemById();
@@ -821,7 +821,7 @@ function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball'
 
 function debtTabHtml() {
   const all0 = debtList();
-  const debts = all0.filter((d) => debtMortgages || !d.isMortgage);
+  const debts = all0;
   const missing = debts.filter((d) => d.apr == null || d.min == null);
   const ready = missing.length === 0 && debts.length > 0;
   const fmtM = (n: number) => monthYear(addMonthsTo(n));
@@ -847,7 +847,6 @@ function debtTabHtml() {
       <div class="sheet-head"><h2>Debt plan</h2><span class="muted small">Estimates from balances, rates and minimum payments</span></div>
       <div class="plan-controls">
         <label>Extra each month, on top of minimums <span class="money-in">$<input id="debt-extra" type="number" min="0" step="25" value="${debtExtra}"></span></label>
-        <label class="chk"><input type="checkbox" id="debt-mort"${debtMortgages ? ' checked' : ''}> Include mortgages</label>
       </div>
       ${!debts.length ? '<p class="muted">No debts to plan. Nice.</p>'
         : !ready ? `<div class="alert"><span>Set the missing interest rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} below to see the plan.</span></div>`
@@ -863,9 +862,30 @@ function debtTabHtml() {
           <td><div>${d.kind === 'acct' ? `<a class="alink" href="#/account/${encodeURIComponent(d.id)}">${esc(d.name)}</a>` : `<a class="alink" href="#/item/${d.id}">${esc(d.name)}</a>`}</div><div class="muted small">${esc(d.sub)}</div></td>
           <td class="r num">${money(d.balance)}</td><td class="r">${rateCell(d)}</td><td class="r">${minCell(d)}</td>
           <td>${pos(av, d.id)}</td><td>${pos(sn, d.id)}</td></tr>`).join('')}</tbody></table></div>
-      ${!debtMortgages && all0.some((d) => d.isMortgage) ? `<p class="muted small" style="margin:10px 0 0">Mortgages are left out (usually low rate and long term). Tick “Include mortgages” to add them.</p>` : ''}
       <p class="muted small" style="margin:6px 0 0">Your extra payment plus the minimum of each debt you pay off rolls into the next target. Card minimums marked “est.” are guesses (1% of the balance plus interest, at least $25); click any rate or payment to set your own.</p>
     </section>`;
+}
+
+// Overview card: the debt plan in one glance.
+function debtFreeCardHtml() {
+  const debts = debtList();
+  const head = `<div class="sheet-head"><h2>Debt-free</h2><a class="textbtn small" href="#/debt">Debt plan</a></div>`;
+  if (!debts.length) return `${head}<p class="muted">No debts. Nothing to plan.</p>`;
+  const missing = debts.filter((d) => d.apr == null || d.min == null);
+  if (missing.length) return `${head}<p class="muted small" style="margin:0 0 10px">Set the missing rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} to see when you’ll be debt-free.</p><a class="btn small primary" href="#/debt">Open Debt plan</a>`;
+  const av = simulate(debts, debtExtra, 'avalanche'), sn = simulate(debts, debtExtra, 'snowball');
+  const r = av.interest <= sn.interest ? av : sn;
+  const total = debts.reduce((t, d) => t + d.balance, 0);
+  const pct = total ? Math.round(((total - (r.totals[Math.min(12, r.totals.length - 1)] ?? 0)) / total) * 100) : 0;
+  const focus = debts.find((d) => d.id === r.order.find((id) => (r.payoff[id] ?? 999) > 0));
+  const C = 2 * Math.PI * 42;
+  return `${head}<div class="df-wrap">
+      <svg class="ring df-ring" viewBox="0 0 100 100" role="img" aria-label="${pct}% paid off in 12 months"><circle cx="50" cy="50" r="42" class="ring-bg"/><circle cx="50" cy="50" r="42" class="ring-fg" stroke-dasharray="${(C * pct) / 100} ${C}" transform="rotate(-90 50 50)"/>
+        <text x="50" y="50" text-anchor="middle" class="ring-pct">${pct}%</text><text x="50" y="63" text-anchor="middle" class="ring-sub">in 12 months</text></svg>
+      <div><div class="df-big">${r.stuck ? 'Not at this pace' : monthYear(addMonthsTo(r.months))}</div>
+        <div class="muted small">${r.stuck ? '' : `${spanText(r.months)} · ${money(total, 'USD', false)} to go · with ${money(debtExtra, 'USD', false)}/mo extra`}</div>
+        ${focus ? `<div class="small" style="margin-top:8px">Focus now: <strong>${esc(focus.name)}</strong>${focus.apr != null ? ` <span class="muted">(${focus.apr}%)</span>` : ''}</div>` : ''}</div>
+    </div>`;
 }
 
 // Big headline: debt-free date and a progress ring of how much of today's debt goes away in year one.
@@ -922,8 +942,6 @@ function timelineHtml(debts: Debt[], r: PlanResult) {
 function wireDebtPlan(main: HTMLElement) {
   const ex = main.querySelector<HTMLInputElement>('#debt-extra');
   if (ex) ex.onchange = () => { debtExtra = Math.max(0, Number(ex.value) || 0); localStorage.setItem('projector_debt_extra', String(debtExtra)); render(); };
-  const mo = main.querySelector<HTMLInputElement>('#debt-mort');
-  if (mo) mo.onchange = () => { debtMortgages = mo.checked; localStorage.setItem('projector_debt_mortgages', debtMortgages ? '1' : '0'); render(); };
   const ask = (attr: 'data-edit-apr' | 'data-edit-min', label: string, field: 'apr' | 'min') => main.querySelectorAll<HTMLButtonElement>(`[${attr}]`).forEach((b) => (b.onclick = () => {
     const [kind, id] = (b.getAttribute(attr) ?? '').split(/:(.*)/s);
     const v = prompt(label, '');
