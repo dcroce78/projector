@@ -357,7 +357,7 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > *, .col-main > *, .col
 
 /* ---------- charts ---------- */
 svg text { fill: var(--ink-2); font-size: 11px; font-family: var(--text); }
-.bar { fill: var(--blue); }
+.bar { fill: var(--blue); pointer-events: none; } /* clicks go to the full-height column behind it */
 .bar.dim { opacity: .35; }
 .bar-hit { fill: transparent; cursor: pointer; }
 .bar-hit:hover + .bar, .bar-hit:focus + .bar { opacity: 1; fill: var(--blue-hover); }
@@ -471,3 +471,21 @@ main { grid-template-columns: minmax(0, 1fr); }
   .rec-table td:last-child .btn[data-rm-stream] { font-size: 0; padding: 4px 8px; }
   .rec-table td:last-child .btn[data-rm-stream]::after { content: "✕"; font-size: 13px; }
 }
+
+/* ---------- where it went: clickable categories ---------- */
+.cat-btn { width: 100%; font: inherit; color: inherit; background: none; border: 0; text-align: left; cursor: pointer; border-radius: 6px; }
+.cat-btn:hover { background: var(--sheet-2); }
+.cat-name::after { content: " ▸"; color: var(--ink-3); font-size: 11px; }
+.cat-btn.open .cat-name::after { content: " ▾"; }
+.cat-btn.open { background: var(--sheet-2); }
+.cat-detail { background: var(--sheet-2); border-radius: 0 0 8px 8px; padding: 2px 10px 8px; margin: -2px 0 6px; font-size: 13px; }
+.cd-row { display: grid; grid-template-columns: 48px 1fr auto; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--rule); }
+.cd-row:last-child { border-bottom: 0; }
+.cd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- sortable recurring columns ---------- */
+.sortbtn { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.sortbtn:hover { color: var(--ink); }
+th.sorted .sortbtn { color: var(--navy); }
+.sortarrow { font-size: 10px; color: var(--ink-3); }
+th.sorted .sortarrow { color: var(--navy); }

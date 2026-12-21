@@ -129,7 +129,12 @@ let nwView: 'wide' | 'hidden' = 'wide';
 function setNwView(v: typeof nwView) { nwView = v; hideTip(); render(); }
 const nwShow: Record<'net' | 'assets' | 'debts', boolean> = { net: true, assets: false, debts: false };
 let addManualOpen: '' | 'asset' | 'debt' = '';
-let openStream = '';   // recurring item whose payment history is expanded
+let openStream = '';
+let openCat: string | null = null;   // category expanded in Where it went
+// Recurring table sorting, per section. Both start with the biggest amount first.
+const recSort: Record<'bills' | 'income', { key: 'name' | 'cadence' | 'amount' | 'next' | 'source'; dir: 1 | -1 }> = {
+  bills: { key: 'amount', dir: -1 }, income: { key: 'amount', dir: -1 },
+};   // recurring item whose payment history is expanded
 let txMonth = iso(new Date()).slice(0, 7);
 let calMonth = iso(new Date()).slice(0, 7);   // month in the middle of the calendar
 let calDay = '';                  // day picked in the calendar ('' = no detail panel)
@@ -1242,8 +1247,19 @@ function renderRecurring(kind: 'bills' | 'income') {
   const isIncome = kind === 'income';
   const next = nextDates();
   const fmt = (d?: string) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
-  const list = streams.filter((s) => (isIncome ? s.amount < 0 : s.amount > 0))
-    .sort((a, b) => (next.get(a.key) ?? 'z').localeCompare(next.get(b.key) ?? 'z'));
+  const sort = recSort[kind];
+  const sortVal = (x: Stream): string | number =>
+    sort.key === 'name' ? x.label.toLowerCase()
+    : sort.key === 'cadence' ? x.intervalDays
+    : sort.key === 'amount' ? Math.abs(x.amount)
+    : sort.key === 'next' ? next.get(x.key) ?? '9999'
+    : x.customId != null ? 0 : x.count;
+  const list = streams.filter((s) => (isIncome ? s.amount < 0 : s.amount > 0)).sort((a, b) => {
+    const va = sortVal(a), vb = sortVal(b);
+    return (typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb))) * sort.dir;
+  });
+  const th = (key: typeof sort.key, label: string, right = false) =>
+    `<th class="${right ? 'r ' : ''}sortable${sort.key === key ? ' sorted' : ''}" aria-sort="${sort.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}"><button class="sortbtn" data-sort="${key}">${label}<span class="sortarrow">${sort.key === key ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span></button></th>`;
   const perMonth = list.reduce((t, s) => t + Math.abs(s.amount) * (30.4 / s.intervalDays), 0);
   const dismissed = recurringCfg.dismissed.filter((d) => d.stream_key.endsWith(isIncome ? '|in' : '|out'));
   const byId = new Map(all.transactions.map((t) => [t.transaction_id, t]));
@@ -1274,7 +1290,7 @@ function renderRecurring(kind: 'bills' | 'income') {
       <div class="rec-total"><span class="num${isIncome ? ' in' : ''}">${isIncome ? '+' : ''}${money(perMonth, 'USD', false)}</span><span class="muted small">a month</span></div>
     </div>
     <div class="table-wrap"><table class="rec-table">
-      <thead><tr><th>${isIncome ? 'From' : 'Bill'}</th><th>How often</th><th class="r">Amount</th><th class="r">Next</th><th>Source</th><th></th></tr></thead>
+      <thead><tr>${th('name', isIncome ? 'From' : 'Bill')}${th('cadence', 'How often')}${th('amount', 'Amount', true)}${th('next', 'Next', true)}${th('source', 'Source')}<th></th></tr></thead>
       <tbody>${list.map(row).join('') || `<tr><td colspan="6" class="muted">${isIncome ? 'No regular deposits found yet. Paychecks and rent show up after a couple of months of history, or add one below.' : 'No recurring bills found yet. Add one below.'}</td></tr>`}</tbody>
     </table></div>
     <details class="add-wrap"${addOpen[kind] ? ' open' : ''}>
@@ -1293,6 +1309,12 @@ function renderRecurring(kind: 'bills' | 'income') {
       ${dismissed.map((d) => `<div class="removed-row"><span>${esc(d.label || d.stream_key)}</span><button class="btn small ghost" data-restore="${esc(d.stream_key)}">Put back</button></div>`).join('')}</details>` : ''}
     ${isIncome ? '' : '<p class="muted small" style="margin:10px 0 0">Found in history = an estimate from the same merchant, a similar amount and regular timing. Remove anything that isn’t really recurring.</p>'}`;
 
+  el.querySelectorAll<HTMLButtonElement>('[data-sort]').forEach((x) => (x.onclick = () => {
+    const k = x.dataset.sort as typeof sort.key;
+    // Same column flips direction; a new column starts high-to-low for numbers, A-Z for names.
+    recSort[kind] = sort.key === k ? { key: k, dir: (sort.dir * -1) as 1 | -1 } : { key: k, dir: k === 'name' || k === 'next' ? 1 : -1 };
+    renderRecurring(kind);
+  }));
   el.querySelectorAll<HTMLButtonElement>('[data-open-stream]').forEach((x) => (x.onclick = () => {
     openStream = openStream === x.dataset.openStream ? '' : x.dataset.openStream!;
     renderRecurring('bills'); renderRecurring('income');
@@ -1335,7 +1357,7 @@ function renderMonthly() {
   const el = $('#monthly');
   const data = monthlySpending();
   if (!selectedMonth || !data.some((d) => d.key === selectedMonth)) selectedMonth = data[data.length - 1].key;
-  const W = 640, H = 220, padL = 46, padB = 22, padT = 10;
+  const W = 640, H = 400, padL = 46, padB = 22, padT = 10;
   const max = Math.max(1, ...data.map((d) => d.total));
   const step = niceStep(max);
   const top = Math.ceil(max / step) * step;
@@ -1354,8 +1376,7 @@ function renderMonthly() {
       <text x="${padL + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${monthLabel(d.key)}</text></g>`;
   });
   el.innerHTML = `<div class="sheet-head"><h2>Spending by month</h2><span class="muted small">Pick a month to see where it went</span></div>
-    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Spending per month">${grid}${bars.join('')}</svg>
-    <p class="muted small" style="margin:8px 0 0">Leaves out transfers between your accounts, card payments and income, so a card payment isn’t counted twice. Pending charges count once they post.</p>`;
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Spending per month">${grid}${bars.join('')}</svg>`;
   el.querySelectorAll<SVGRectElement>('.bar-hit').forEach((r) => {
     const d = data[Number(r.dataset.i)];
     const html = `<strong>${monthLabel(d.key, true)}</strong><br>${money(d.total)}`;
@@ -1363,7 +1384,7 @@ function renderMonthly() {
     r.addEventListener('focus', (e) => showTip(e, html));
     r.addEventListener('mouseleave', hideTip);
     r.addEventListener('blur', hideTip);
-    const pick = () => { selectedMonth = d.key; hideTip(); renderMonthly(); renderCategories(); };
+    const pick = () => { selectedMonth = d.key; openCat = null; hideTip(); renderMonthly(); renderCategories(); };
     r.addEventListener('click', pick);
     r.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
   });
@@ -1378,22 +1399,41 @@ function niceStep(max: number) {
 function renderCategories() {
   const el = $('#categories');
   const by = new Map<string, number>();
-  for (const t of dash.transactions) if (isSpending(t) && monthKey(t.date) === selectedMonth) by.set(t.pfc_primary ?? '', (by.get(t.pfc_primary ?? '') ?? 0) + t.amount);
+  const txByCat = new Map<string, Txn[]>();
+  for (const t of dash.transactions) if (isSpending(t) && monthKey(t.date) === selectedMonth) {
+    const k = t.pfc_primary ?? '';
+    by.set(k, (by.get(k) ?? 0) + t.amount);
+    (txByCat.get(k) ?? txByCat.set(k, []).get(k)!).push(t);
+  }
   const rows = [...by.entries()].filter(([, v]) => v > 0.005).sort((a, b) => b[1] - a[1]);
   const total = rows.reduce((s, [, v]) => s + v, 0);
   const max = rows[0]?.[1] ?? 1;
-  el.innerHTML = `<div class="sheet-head"><h2>Where it went</h2><span class="muted small">${monthLabel(selectedMonth, true)}</span></div>
-    ${rows.length ? rows.map(([k, v]) => `<div class="cat-row" data-cat="${esc(k)}">
-        <span>${esc(titleCase(k))}</span>
+  if (openCat && !by.has(openCat)) openCat = null;
+  const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
+  // Click a category to see its charges for the month, biggest first (like the recurring dropdowns).
+  const detail = (k: string) => {
+    const list = (txByCat.get(k) ?? []).sort((a, b) => b.amount - a.amount);
+    return `<div class="cat-detail">${list.map((t) => {
+      const a = accts.get(t.account_id);
+      return `<div class="cd-row"><span class="num muted">${new Date(t.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span>
+        <span class="cd-name">${esc(privacy ? titleCase(t.pfc_detailed?.replace(`${t.pfc_primary}_`, '') ?? null) : t.merchant_name ?? t.name ?? '')}<span class="muted small"> · ${esc(a ? aName(a) : '')}</span></span>
+        <span class="num${t.amount < 0 ? ' in' : ''}">${t.amount < 0 ? '+' : ''}${money(Math.abs(t.amount))}</span></div>`;
+    }).join('')}</div>`;
+  };
+  el.innerHTML = `<div class="sheet-head"><h2>Where it went</h2><span class="muted small">${monthLabel(selectedMonth, true)} · click a category</span></div>
+    ${rows.length ? rows.map(([k, v]) => `<button class="cat-row cat-btn${openCat === k ? ' open' : ''}" data-cat="${esc(k)}" aria-expanded="${openCat === k}">
+        <span class="cat-name">${esc(titleCase(k))}</span>
         <div><div class="cat-fill" style="width:${(v / max) * 100}%"></div></div>
-        <span class="amt num">${money(v, 'USD', false)}</span></div>`).join('')
+        <span class="amt num">${money(v, 'USD', false)}</span></button>${openCat === k ? detail(k) : ''}`).join('')
       : '<p class="muted">No spending recorded this month yet.</p>'}
     ${rows.length ? `<div class="cat-row cat-total"><strong>Total</strong><span></span><strong class="amt num">${money(total, 'USD', false)}</strong></div>` : ''}`;
-  el.querySelectorAll<HTMLElement>('.cat-row[data-cat]').forEach((r) => {
-    const v = by.get(r.dataset.cat!) ?? 0;
-    const html = `<strong>${esc(titleCase(r.dataset.cat!))}</strong><br>${money(v)}, ${Math.round((v / total) * 100)}% of ${monthLabel(selectedMonth)}`;
+  el.querySelectorAll<HTMLButtonElement>('.cat-btn').forEach((r) => {
+    const k = r.dataset.cat!;
+    const v = by.get(k) ?? 0;
+    const html = `<strong>${esc(titleCase(k))}</strong><br>${money(v)}, ${Math.round((v / total) * 100)}% of ${monthLabel(selectedMonth)}`;
     r.addEventListener('mousemove', (e) => showTip(e, html));
     r.addEventListener('mouseleave', hideTip);
+    r.addEventListener('click', () => { hideTip(); openCat = openCat === k ? null : k; renderCategories(); });
   });
 }
 
