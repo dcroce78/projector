@@ -562,7 +562,7 @@ function amountText(m: Manual) {
   if (privacy) return '•••';
   return m.kind === 'crypto' ? `${fmtQty(m.quantity)} ${esc(m.symbol ?? '')}` : `${fmtQty(m.quantity)} ${UNIT_LABEL[m.unit ?? 'oz']}`;
 }
-const priceText = (m: Manual) => `${money(m.unit_price)}/${m.kind === 'crypto' ? esc(m.symbol || 'coin') : UNIT_LABEL[m.unit ?? 'oz']}`;
+const priceText = (m: Manual) => (m.kind === 'crypto' ? money(m.unit_price) : `${money(m.unit_price)}/${UNIT_LABEL[m.unit ?? 'oz']}`);
 const ASSET_MANUAL_GROUPS: [string, string, Manual['kind'][]][] = [
   ['property', 'Property & vehicles', ['home', 'car', 'other']],
   ['metal', 'Precious metals', ['metal']],
@@ -573,15 +573,16 @@ const mName = (m: Manual) => (privacy ? KIND_LABEL[m.kind] : m.name);
 
 function manualRow(m: Manual) {
   if (editingManual === m.id) {
-    return `<form class="acct manual-form" data-manual="${m.id}">
-      <span class="micon">${ICONS[m.kind]}</span>
-      <input name="name" value="${esc(m.name)}" aria-label="Name" required maxlength="80">
+    const unitWord = m.kind === 'crypto' ? (m.symbol || 'coins') : UNIT_LABEL[m.unit ?? 'oz'];
+    return `<form class="manual-form edit-card" data-manual="${m.id}">
+      <div class="edit-head"><span class="micon">${m.kind === 'loan' ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span><strong>Update ${esc(KIND_LABEL[m.kind].toLowerCase())}</strong></div>
+      <label>Name<input name="name" value="${esc(m.name)}" placeholder="Name" required maxlength="80"></label>
       ${isPriced(m)
-        ? `<input name="quantity" type="number" min="0" step="any" value="${m.quantity ?? ''}" aria-label="Amount" required>
-           <input name="unit_price" type="number" min="0" step="any" value="${m.unit_price ?? ''}" aria-label="Price per unit" required>`
-        : `<input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>`}
-      <button class="btn small primary">Save</button>
-      <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button>
+        ? `<div class="edit-row"><label>Amount (${esc(unitWord)})<input name="quantity" type="number" min="0" step="any" value="${m.quantity ?? ''}" placeholder="e.g. 1.5" required></label>
+           <label>Price per ${m.kind === 'crypto' ? 'coin' : esc(unitWord)}<input name="unit_price" type="number" min="0" step="any" value="${m.unit_price ?? ''}" placeholder="e.g. 2650" required></label></div>`
+        : `<label>${m.kind === 'loan' ? 'Amount you owe' : 'What it’s worth'}<input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" required></label>`}
+      <div class="edit-actions"><button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-edit>Cancel</button>
+        <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button></div>
     </form>`;
   }
   return `<div class="acct">
@@ -691,6 +692,16 @@ function wireManual(root: HTMLElement) {
     addManualOpen = '';
     mutate('/api/manual', 'POST', body, `Added ${body.name}.`);
   }));
+  root.querySelectorAll<HTMLButtonElement>('[data-cancel-edit]').forEach((x) => (x.onclick = () => { editingManual = 0; render(); }));
+  // The name hint follows the kind you pick, so the field never looks blank.
+  root.querySelectorAll<HTMLFormElement>('.manual-add').forEach((form) => {
+    const name = form.querySelector<HTMLInputElement>('input[name="name"]');
+    const hints: Record<string, string> = { home: 'Name, e.g. 12 Oak St', car: 'Name, e.g. 2019 Civic', other: 'Name, e.g. Art collection',
+      metal: 'Name (optional), e.g. Gold coins', crypto: 'Name (optional), e.g. Cold wallet', loan: 'Name, e.g. Home mortgage' };
+    const sync = () => { const k = form.querySelector<HTMLInputElement>('input[name="kind"]:checked')?.value ?? form.querySelector<HTMLInputElement>('input[name="kind"]')?.value ?? ''; if (name && hints[k]) name.placeholder = hints[k]; };
+    form.querySelectorAll<HTMLInputElement>('input[name="kind"]').forEach((r) => r.addEventListener('change', sync));
+    sync();
+  });
   root.querySelectorAll<HTMLButtonElement>('[data-edit-manual]').forEach((x) => (x.onclick = () => { editingManual = Number(x.dataset.editManual); render(); }));
   root.querySelectorAll<HTMLFormElement>('.manual-form').forEach((f) => (f.onsubmit = (e) => {
     e.preventDefault();

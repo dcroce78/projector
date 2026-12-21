@@ -542,8 +542,6 @@ th.sorted .sortarrow { color: var(--navy); }
 .manual-add:has(input[name="kind"][value="crypto"]:checked) .f-crypto { display: flex; }
 .manual-add:has(input[name="kind"][value="metal"]:checked) .f-valued,
 .manual-add:has(input[name="kind"][value="crypto"]:checked) .f-valued { display: none; }
-.manual-add:has(input[name="kind"][value="metal"]:checked) .f-named::placeholder,
-.manual-add:has(input[name="kind"][value="crypto"]:checked) .f-named::placeholder { color: transparent; }
 .manual-add .manual-add-row select { flex: 0 0 auto; }
 .kinds { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
 .item-form label { display: inline-flex; align-items: center; gap: 6px; }
@@ -552,3 +550,12 @@ th.sorted .sortarrow { color: var(--navy); }
 .manual-add .manual-add-row > input, .manual-add .manual-add-row > select { flex: 1 1 110px; min-width: 0; max-width: 100%; }
 .manual-add .f-crypto input[name="coin"] { flex: 0 1 90px; }
 .manual-add .manual-add-row > .btn { flex: 0 0 auto; }
+
+/* edit-from-list: a small labeled card instead of a bare row of inputs */
+.edit-card { display: grid; gap: 8px; padding: 12px; margin: 6px 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--sheet-2); }
+.edit-card label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); }
+.edit-card input { width: 100%; }
+.edit-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.edit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.edit-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.edit-actions [data-del-manual] { margin-left: auto; }
