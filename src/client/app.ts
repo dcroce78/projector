@@ -29,7 +29,7 @@ type Account = {
   account_id: string; item_id: string; name: string; official_name: string | null; mask: string | null; type: string;
   subtype: string | null; current_balance: number | null; available_balance: number | null; credit_limit: number | null;
   currency: string | null; institution_name: string | null;
-  hidden_pref: number | null; txn_count: number; limit_override: number | null; loan_kind_pref: string | null;
+  hidden_pref: number | null; txn_count: number; limit_override: number | null; loan_kind_pref: string | null; nickname: string | null;
 };
 type Txn = {
   transaction_id: string; account_id: string; date: string; amount: number; currency: string | null; name: string | null;
@@ -56,8 +56,8 @@ const money = (n: number | null | undefined, cur = 'USD', cents = true) =>
   n == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: cur || 'USD', maximumFractionDigits: cents ? 2 : 0, minimumFractionDigits: cents ? 2 : 0 }).format(n);
 // Privacy mode also swaps account names, last-4 digits and your property names for generic labels.
 const GENERIC: Record<string, string> = { checking: 'Checking', savings: 'Savings', 'credit card': 'Credit card', 'money market': 'Money market', cd: 'CD', mortgage: 'Mortgage', student: 'Student loan', auto: 'Auto loan' };
-const aName = (a: { name: string; type: string; subtype: string | null }) =>
-  privacy ? GENERIC[a.subtype ?? ''] ?? (a.type === 'credit' ? 'Credit card' : a.type === 'depository' ? 'Bank account' : a.type === 'loan' ? 'Loan' : a.type === 'investment' ? 'Investment account' : 'Account') : a.name;
+const aName = (a: { name: string; type: string; subtype: string | null; nickname?: string | null }) =>
+  privacy ? GENERIC[a.subtype ?? ''] ?? (a.type === 'credit' ? 'Credit card' : a.type === 'depository' ? 'Bank account' : a.type === 'loan' ? 'Loan' : a.type === 'investment' ? 'Investment account' : 'Account') : a.nickname || a.name;
 const aMask = (a: { mask: string | null }) => (privacy ? '••••' : a.mask ? `••${a.mask}` : '');
 const maskHtml = (a: { mask: string | null }) => (aMask(a) ? ` <span class="muted small">${esc(aMask(a))}</span>` : '');
 const compact = (n: number) => privacy ? '$••' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 }).format(n);
@@ -118,6 +118,8 @@ const addOpen: Record<string, boolean> = { bills: false, income: false };
 let editingLimit = '';
 let recentAll = false;
 let editingManual = 0;
+let editingName = false;
+let acctRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
 let nwRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
 // Chart: full width above the net worth numbers, or hidden (remembered per browser).
 let nwView: 'wide' | 'hidden' = localStorage.getItem('projector_nw_view') === 'hidden' ? 'hidden' : 'wide';
@@ -349,6 +351,9 @@ function render() {
     return;
   }
 
+  const route = parseRoute();
+  if (route) { renderDetailPage(route); return; }
+
   // Desktop: main column + a sidebar with the last 48 hours. Narrow screens: one column,
   // with the sidebar slotted right after net worth.
   main.innerHTML = `
@@ -458,7 +463,7 @@ function accountRow(a: Account, hidden: boolean) {
   const line2 = [why, extra].filter(Boolean).join(' · ');
   return `<div class="acct${hidden ? ' is-hidden' : ''}">
     ${a.type === 'loan' ? `<span class="micon" title="${LOAN_KIND_LABEL[loanKindOf(a)]}">${LOAN_ICONS[loanKindOf(a)]}</span>` : badge(itemById().get(a.item_id))}
-    <div class="acct-main"><div class="l1" title="${esc(aName(a))}">${esc(aName(a))}${maskHtml(a)}</div>
+    <div class="acct-main"><div class="l1" title="${esc(aName(a))}"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</div>
       ${line2 ? `<div class="l2 muted small">${line2}</div>` : ''}</div>
     <div class="num acct-bal">${money(a.current_balance, a.currency ?? 'USD')}</div>
     ${hidden
@@ -515,7 +520,7 @@ function manualRow(m: Manual) {
   }
   return `<div class="acct">
     <span class="micon">${m.kind === 'loan' ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
-    <div class="acct-main"><div class="l1" title="${esc(mName(m))}">${esc(mName(m))}</div><div class="l2 muted small">${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}</div></div>
+    <div class="acct-main"><div class="l1" title="${esc(mName(m))}"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div><div class="l2 muted small">${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}</div></div>
     <div class="num acct-bal">${money(m.value, 'USD', false)}</div>
     <button class="btn small ghost acct-hide" data-edit-manual="${m.id}" aria-label="Update ${esc(mName(m))}">Update</button>
   </div>`;
@@ -728,6 +733,217 @@ function renderNetWorthChart() {
   hit.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); });
 }
 
+// ---------- account and item pages (#/account/<id>, #/item/<id>) ----------
+type Route = { kind: 'account'; id: string } | { kind: 'item'; id: number };
+function parseRoute(): Route | null {
+  const m = location.hash.match(/^#\/(account|item)\/(.+)$/);
+  if (!m) return null;
+  return m[1] === 'account' ? { kind: 'account', id: decodeURIComponent(m[2]) } : { kind: 'item', id: Number(m[2]) };
+}
+
+// One account's balance per day: rebuilt backward from today's balance, real snapshots where recorded.
+function accountHistory(a: Account): { date: string; v: number }[] {
+  const today = todayIso();
+  const txns = all.transactions.filter((t) => t.account_id === a.account_id && !t.pending);
+  const earliest = txns.reduce((m, t) => (t.date < m ? t.date : m), today);
+  const byDay = new Map<string, number>();
+  for (const t of txns) byDay.set(t.date, (byDay.get(t.date) ?? 0) + t.amount);
+  const snaps = new Map((all.snapshots ?? []).filter((x) => x.account_id === a.account_id && x.balance != null).map((x) => [x.date, x.balance as number]));
+  const debt = a.type === 'credit' || a.type === 'loan';
+  const out: { date: string; v: number }[] = [];
+  let after = 0;
+  for (let d = toDate(today); iso(d) >= earliest; d = new Date(d.getTime() - 86_400_000)) {
+    const day = iso(d);
+    const cur = a.current_balance ?? 0;
+    out.push({ date: day, v: snaps.get(day) ?? (a.type === 'investment' ? cur : debt ? cur - after : cur + after) });
+    after += byDay.get(day) ?? 0;
+  }
+  return out.reverse();
+}
+
+function lineChartHtml(points: { date: string; v: number }[], color: string, label: string) {
+  if (points.length < 2) return '<p class="muted small">Not enough history yet.</p>';
+  const W = 640, H = 200, padL = 52, padR = 6, padT = 8, padB = 20;
+  let lo = Math.min(...points.map((p) => p.v)), hi = Math.max(...points.map((p) => p.v));
+  const pad = Math.max((hi - lo) * 0.08, Math.abs(hi) * 0.002, 1);
+  lo -= pad; hi += pad;
+  const step = niceStep(hi - lo);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const x = (i: number) => padL + ((W - padL - padR) * i) / (points.length - 1);
+  const y = (v: number) => padT + ((H - padT - padB) * (hi - v)) / (hi - lo);
+  let grid = '';
+  for (let v = lo; v <= hi + 0.001; v += step) grid += `<line class="gridline" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`;
+  const pts = points.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`);
+  const fmt = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return `<svg class="acct-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)} from ${fmt(points[0].date)} to ${fmt(points[points.length - 1].date)}" data-w="${W}" data-padl="${padL}" data-padr="${padR}">
+    ${grid}<text x="${padL}" y="${H - 4}">${fmt(points[0].date)}</text><text x="${W - padR}" y="${H - 4}" text-anchor="end">${fmt(points[points.length - 1].date)}</text>
+    <path d="M${pts.join('L')}L${x(points.length - 1).toFixed(1)},${H - padB}L${padL},${H - padB}Z" fill="${color}" fill-opacity=".1"/>
+    <path d="M${pts.join('L')}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>
+    <line class="nw-cross" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"/>
+    <circle class="nw-dot" r="3.5" fill="${color}" stroke="#fff" stroke-width="2" visibility="hidden"/>
+    <rect class="nw-hit" x="${padL}" y="${padT}" width="${W - padL - padR}" height="${H - padT - padB}" fill="transparent"/></svg>`;
+}
+
+function wireLineChart(svg: SVGSVGElement | null, points: { date: string; v: number }[]) {
+  if (!svg || points.length < 2) return;
+  const W = Number(svg.dataset.w), padL = Number(svg.dataset.padl), padR = Number(svg.dataset.padr);
+  const vb = svg.viewBox.baseVal;
+  const cross = svg.querySelector<SVGLineElement>('.nw-cross')!, dot = svg.querySelector<SVGCircleElement>('.nw-dot')!;
+  const ys = [...svg.querySelectorAll('path')][1].getAttribute('d')!.slice(1).split('L').map((p) => Number(p.split(',')[1]));
+  svg.querySelector('.nw-hit')!.addEventListener('mousemove', (e: Event) => {
+    const me = e as MouseEvent, r = svg.getBoundingClientRect();
+    const sx = ((me.clientX - r.left) / r.width) * vb.width;
+    const i = Math.max(0, Math.min(points.length - 1, Math.round(((sx - padL) / (W - padL - padR)) * (points.length - 1))));
+    const cx = padL + ((W - padL - padR) * i) / (points.length - 1);
+    cross.setAttribute('x1', String(cx)); cross.setAttribute('x2', String(cx)); cross.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', String(cx)); dot.setAttribute('cy', String(ys[i])); dot.setAttribute('visibility', 'visible');
+    showTip(me, `<strong>${new Date(points[i].date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</strong><br>${money(points[i].v)}`);
+  });
+  svg.querySelector('.nw-hit')!.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+}
+
+// Labeled facts from Plaid's Liabilities data; anything the bank leaves out is skipped.
+const fDate = (v: any) => (v ? new Date(v + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null);
+const fMoney = (v: any) => (v != null ? money(Number(v)) : null);
+const fPct = (v: any) => (v != null ? `${v}%` : null);
+const fYesNo = (v: any) => (v == null ? null : v ? 'Yes' : 'No');
+const LIAB_FIELDS: Record<string, [string, string, (v: any) => string | null][]> = {
+  credit: [
+    ['minimum_payment_amount', 'Minimum payment', fMoney], ['next_payment_due_date', 'Payment due', fDate],
+    ['last_statement_balance', 'Last statement balance', fMoney], ['last_statement_issue_date', 'Last statement', fDate],
+    ['last_payment_amount', 'Last payment', fMoney], ['last_payment_date', 'Last paid', fDate], ['is_overdue', 'Overdue', fYesNo],
+  ],
+  mortgage: [
+    ['next_monthly_payment', 'Monthly payment', fMoney], ['next_payment_due_date', 'Next due', fDate],
+    ['loan_term', 'Term', (v) => v || null], ['origination_date', 'Started', fDate], ['origination_principal_amount', 'Original amount', fMoney],
+    ['maturity_date', 'Paid off by', fDate], ['escrow_balance', 'Escrow balance', fMoney], ['ytd_interest_paid', 'Interest paid this year', fMoney],
+    ['ytd_principal_paid', 'Principal paid this year', fMoney], ['last_payment_amount', 'Last payment', fMoney], ['last_payment_date', 'Last paid', fDate],
+    ['past_due_amount', 'Past due', fMoney], ['has_pmi', 'PMI', fYesNo], ['has_prepayment_penalty', 'Prepayment penalty', fYesNo],
+  ],
+  loan: [
+    ['next_payment_amount', 'Next payment', fMoney], ['next_payment_due_date', 'Next due', fDate], ['payoff_amount', 'Payoff amount', fMoney],
+    ['origination_date', 'Started', fDate], ['origination_principal_amount', 'Original amount', fMoney], ['maturity_date', 'Paid off by', fDate],
+    ['ytd_interest_paid', 'Interest paid this year', fMoney], ['last_payment_amount', 'Last payment', fMoney], ['last_payment_date', 'Last paid', fDate],
+    ['loan_term_months', 'Term (months)', (v) => (v != null ? String(v) : null)],
+  ],
+  student: [
+    ['minimum_payment_amount', 'Minimum payment', fMoney], ['next_payment_due_date', 'Next due', fDate], ['expected_payoff_date', 'Expected payoff', fDate],
+    ['origination_date', 'Started', fDate], ['origination_principal_amount', 'Original amount', fMoney], ['outstanding_interest_amount', 'Unpaid interest', fMoney],
+    ['ytd_interest_paid', 'Interest paid this year', fMoney], ['last_payment_amount', 'Last payment', fMoney], ['last_payment_date', 'Last paid', fDate],
+  ],
+};
+LIAB_FIELDS.line_of_credit = LIAB_FIELDS.loan;
+
+function factsHtml(a: Account) {
+  const rows: [string, string][] = [];
+  const add = (k: string, v: string | null) => { if (v) rows.push([k, v]); };
+  if (a.type === 'depository') { add('Current balance', fMoney(a.current_balance)); add('Available', fMoney(a.available_balance)); }
+  if (a.type === 'credit') {
+    const lim = limitOf(a);
+    add('Credit limit', lim ? `${money(lim)}${a.credit_limit == null ? ' (yours)' : ''}` : null);
+    add('Available credit', lim ? money(Math.max(0, lim - Math.max(0, a.current_balance ?? 0))) : null);
+    add('Used', lim ? `${Math.round((Math.max(0, a.current_balance ?? 0) / lim) * 100)}%` : null);
+  }
+  const l = dash.liabilities.find((x) => x.account_id === a.account_id);
+  if (l) {
+    if (l.kind === 'credit') for (const apr of l.aprs ?? []) add(titleCase(String(apr.apr_type).replace(/_apr$/, '')) + ' APR', fPct(apr.apr_percentage));
+    const rate = l.interest_rate_percentage ?? l.interest_rate?.percentage;
+    add('Interest rate', rate != null ? `${rate}%${l.interest_rate?.type ? ` ${l.interest_rate.type}` : ''}` : null);
+    for (const [k, label, f] of LIAB_FIELDS[l.kind] ?? []) add(label, f(l[k]));
+  }
+  add('Bank', itemById().get(a.item_id)?.institution_name ?? null);
+  add('Bank’s name for it', !privacy && a.nickname ? a.name : null);
+  add('Type', [a.type === 'loan' ? LOAN_KIND_LABEL[loanKindOf(a)] : a.subtype, ].filter(Boolean).join('') || null);
+  return `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="num">${v}</dd>`).join('')}</dl>`;
+}
+
+function renderDetailPage(r: Route) {
+  const main = $('#main');
+  if (r.kind === 'item') {
+    const m = dash.manual.find((x) => x.id === r.id);
+    if (!m) { main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div><section class="sheet"><p class="muted">That item no longer exists.</p></section>`; return; }
+    const isLoan = m.kind === 'loan';
+    main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div>
+      <section class="sheet acct-hero"><div class="hero-l"><span class="micon lg">${isLoan ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
+        <div><h1>${esc(mName(m))}</h1><div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · entered by you · updated ${ago(m.updated_at)}</div></div></div>
+        <div class="hero-r"><div class="big num">${money(m.value, 'USD', false)}</div><div class="muted small">${isLoan ? 'owed' : 'estimated value'}</div></div></section>
+      <section class="sheet"><h2 style="margin-bottom:10px">Update</h2>
+        <form class="manual-form item-form" data-manual="${m.id}">
+          <input name="name" value="${esc(m.name)}" aria-label="Name" required maxlength="80">
+          <input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>
+          <button class="btn small primary">Save</button>
+          <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button>
+        </form>
+        ${isLoan ? `<p class="small" style="margin:12px 0 0">Loan type: ${loanKindSelect('data-loan-manual', m.id, manualLoanKind(m))}</p>` : ''}
+        <p class="muted small" style="margin:12px 0 0">Projector doesn’t track history for things you enter by hand; it uses the value you set here.</p></section>`;
+    main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
+    main.querySelector<HTMLFormElement>('.item-form')!.onsubmit = (e) => {
+      e.preventDefault();
+      const d = new FormData(e.target as HTMLFormElement);
+      mutate(`/api/manual/${m.id}`, 'PATCH', { name: String(d.get('name')), value: Number(d.get('value')) }, 'Saved.');
+    };
+    main.querySelector<HTMLButtonElement>('[data-del-manual]')!.onclick = () => {
+      if (!confirm(`Delete ${m.name}?`)) return;
+      location.hash = '#/';
+      mutate(`/api/manual/${m.id}`, 'DELETE', undefined, `Deleted ${m.name}.`);
+    };
+    return;
+  }
+
+  const a = all.accounts.find((x) => x.account_id === r.id);
+  if (!a) { main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div><section class="sheet"><p class="muted">That account isn’t connected anymore.</p></section>`; return; }
+  const item = itemById().get(a.item_id);
+  const hidden = isHidden(a);
+  const debt = a.type === 'credit' || a.type === 'loan';
+  const hist = accountHistory(a);
+  const ranges = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, ALL: Infinity } as const;
+  const pts = hist.slice(-Math.min(hist.length, ranges[acctRange] + 1));
+  const myStreams = streams.filter((s) => s.account_id === a.account_id);
+  const next = nextDates();
+  const icon = a.type === 'loan' ? `<span class="micon lg">${LOAN_ICONS[loanKindOf(a)]}</span>` : badge(item, 'md');
+  main.innerHTML = `<div class="crumbs"><a href="#/">← Dashboard</a></div>
+    ${hidden ? `<div class="alert"><span>This account is hidden, so it’s left out of your totals.</span><button class="btn small primary" data-unhide="${esc(a.account_id)}">Unhide</button></div>` : ''}
+    <section class="sheet acct-hero">
+      <div class="hero-l">${icon}<div>
+        ${editingName
+          ? `<form class="rename-form"><input name="nickname" value="${esc(a.nickname ?? '')}" placeholder="${esc(a.name)}" maxlength="60" aria-label="Account name"><button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-rename>Cancel</button></form>`
+          : `<h1>${esc(aName(a))} <span class="muted small hero-mask">${esc(aMask(a))}</span></h1>`}
+        <div class="muted">${esc(item?.institution_name ?? '')} · ${esc(a.type === 'loan' ? LOAN_KIND_LABEL[loanKindOf(a)] : a.subtype ?? a.type)}${editingName ? '' : ` · <button class="textbtn" data-rename>Rename</button>`}</div></div></div>
+      <div class="hero-r"><div class="big num">${money(a.current_balance)}</div><div class="muted small">${debt ? 'owed' : a.type === 'depository' && a.available_balance != null ? `${money(a.available_balance)} available` : 'balance'}</div></div>
+    </section>
+    <div class="row-2">
+      <section class="sheet"><div class="sheet-head"><h2>Balance over time</h2>
+        <div class="nw-ranges" role="group" aria-label="Time range">${(Object.keys(ranges) as (keyof typeof ranges)[]).map((k) => `<button class="rchip${k === acctRange ? ' on' : ''}" data-arange="${k}">${k === 'ALL' ? 'All' : k}</button>`).join('')}</div></div>
+        ${lineChartHtml(pts, debt ? '#b42318' : '#0b2545', `${aName(a)} balance`)}
+        <p class="muted small nw-note">${a.type === 'investment' ? 'Investment history isn’t available, so this shows today’s value.' : 'Past days are rebuilt from this account’s transactions; days you clicked Refresh use the real balance.'}</p></section>
+      <section class="sheet"><h2 style="margin-bottom:10px">Details</h2>${factsHtml(a)}
+        <div class="acct-actions">
+          ${a.type === 'loan' ? `<span class="small">Loan type: ${loanKindSelect('data-loan-acct', a.account_id, loanKindOf(a))}</span>` : ''}
+          ${a.type === 'credit' && a.credit_limit == null ? `<button class="btn small ghost" data-goto-limit>Set credit limit</button>` : ''}
+          ${hidden ? '' : `<button class="btn small ghost" data-hide="${esc(a.account_id)}">Hide this account</button>`}
+        </div></section>
+    </div>
+    ${myStreams.length ? `<section class="sheet"><h2 style="margin-bottom:10px">Recurring on this account</h2><table><thead><tr><th>Name</th><th>How often</th><th class="r">Amount</th><th class="r">Next</th></tr></thead><tbody>
+      ${myStreams.map((st2) => `<tr><td>${esc(st2.label)}</td><td>${howOften(st2.cadence)}</td><td class="r num${st2.amount < 0 ? ' in' : ''}">${st2.amount < 0 ? '+' : ''}${money(Math.abs(st2.amount))}</td><td class="r">${fmtDue(next.get(st2.key)) || '—'}</td></tr>`).join('')}
+      </tbody></table></section>` : ''}
+    <section class="sheet" id="txns"></section>`;
+
+  wireLineChart(main.querySelector<SVGSVGElement>('.acct-chart'), pts);
+  main.querySelectorAll<HTMLButtonElement>('[data-arange]').forEach((b) => (b.onclick = () => { acctRange = b.dataset.arange as typeof acctRange; render(); }));
+  main.querySelectorAll<HTMLButtonElement>('[data-hide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.hide!)}`, 'PATCH', { hidden: true }, 'Hidden.')));
+  main.querySelectorAll<HTMLButtonElement>('[data-unhide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.unhide!)}`, 'PATCH', { hidden: false }, 'Unhidden.')));
+  main.querySelectorAll<HTMLSelectElement>('[data-loan-acct]').forEach((x) => (x.onchange = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.loanAcct!)}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
+  const rn = main.querySelector<HTMLButtonElement>('[data-rename]');
+  if (rn) rn.onclick = () => { editingName = true; render(); main.querySelector<HTMLInputElement>('.rename-form input')?.focus(); };
+  const cr = main.querySelector<HTMLButtonElement>('[data-cancel-rename]');
+  if (cr) cr.onclick = () => { editingName = false; render(); };
+  const rf = main.querySelector<HTMLFormElement>('.rename-form');
+  if (rf) rf.onsubmit = (e) => { e.preventDefault(); editingName = false; mutate(`/api/accounts/${encodeURIComponent(a.account_id)}`, 'PATCH', { nickname: String(new FormData(rf).get('nickname') ?? '') || null }, 'Name saved.'); };
+  const gl = main.querySelector<HTMLButtonElement>('[data-goto-limit]');
+  if (gl) gl.onclick = () => { editingLimit = a.account_id; location.hash = '#/'; };
+  renderTxns(a.account_id);
+}
+
 // ---------- credit usage ----------
 // The bank's limit when it shares one, otherwise the one you entered.
 const limitOf = (a: Account) => a.credit_limit ?? a.limit_override ?? null;
@@ -749,7 +965,7 @@ function creditUsageHtml() {
     const p = lim ? Math.round((bal / lim) * 100) : null;
     const editing = editingLimit === a.account_id;
     return `<div class="urow">
-      <div class="urow-top">${badge(items.get(a.item_id))}<span class="urow-title">${esc(aName(a))}${maskHtml(a)}</span>
+      <div class="urow-top">${badge(items.get(a.item_id))}<span class="urow-title"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</span>
         ${p != null ? `<span class="urow-pct num">${p}% <span class="u-word u-${usageLevel(p)}">${usageWord[usageLevel(p)]}</span></span>` : ''}</div>
       ${p != null ? bar(p) : ''}
       <div class="urow-sub muted small"><span class="num">${money(bal, 'USD', false)} of ${lim ? money(lim, 'USD', false) : '?'}</span>
@@ -801,19 +1017,20 @@ function loansHtml() {
     ...connected.map((a) => {
       const l = dash.liabilities.find((x) => x.account_id === a.account_id);
       const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
-      const pay = l?.next_monthly_payment ?? l?.minimum_payment_amount ?? l?.last_payment_amount;
+      // Next payment due (mortgage: next_monthly_payment; other loans: next_payment_amount). Not the last payment.
+      const pay = l?.next_monthly_payment ?? l?.next_payment_amount ?? l?.minimum_payment_amount;
       const k = loanKindOf(a);
       const inst = items.get(a.item_id)?.institution_name;
       const bits = [rate != null ? `<strong class="num">${rate}%</strong>` : '', pay != null ? `${money(pay)}/mo` : '', l?.next_payment_due_date ? `due ${fmtDue(l.next_payment_due_date)}` : ''].filter(Boolean);
       return `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span>
-        <div class="acct-main"><div class="l1">${esc(aName(a))}${maskHtml(a)}</div>
+        <div class="acct-main"><div class="l1"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</div>
           <div class="l2 muted small">${loanKindSelect('data-loan-acct', a.account_id, k)}${inst ? ` · ${esc(inst)}` : ''}</div>
           ${bits.length ? `<div class="l2 muted small">${bits.join(' · ')}</div>` : ''}</div>
         <span class="num">${money(a.current_balance, 'USD', false)}</span></div>`;
     }),
     ...manual.map((m) => {
       const k = manualLoanKind(m);
-      return `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span><div class="acct-main"><div class="l1">${esc(mName(m))}</div>
+      return `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span><div class="acct-main"><div class="l1"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div>
         <div class="l2 muted small">${loanKindSelect('data-loan-manual', m.id, k)} · entered by you</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>`;
     }),
   ];
@@ -1177,15 +1394,16 @@ function holdingsHtml() {
 }
 
 // ---------- transactions ----------
-function renderTxns() {
+function renderTxns(onlyAcct = '') {
   const el = $('#txns');
+  const base = onlyAcct ? dash.transactions.filter((t) => t.account_id === onlyAcct) : dash.transactions;
   const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
   const items = itemById();
-  const months = [...new Set(dash.transactions.map((t) => monthKey(t.date)))].sort().reverse();
+  const months = [...new Set(base.map((t) => monthKey(t.date)))].sort().reverse();
   if (txMonth !== 'all' && !months.includes(txMonth)) txMonth = months[0] ?? 'all';
-  const cats = [...new Set(dash.transactions.map((t) => t.pfc_primary ?? ''))].sort();
+  const cats = [...new Set(base.map((t) => t.pfc_primary ?? ''))].sort();
   el.innerHTML = `<div class="sheet-head"><h2>Transactions</h2>
-      <div class="exports"><a class="btn small ghost" href="/api/export/transactions.csv" download>Export transactions (CSV)</a>
+      <div class="exports"${onlyAcct ? ' hidden' : ''}><a class="btn small ghost" href="/api/export/transactions.csv" download>Export transactions (CSV)</a>
       <a class="btn small ghost" href="/api/export/accounts.csv" download>Export accounts (CSV)</a></div></div>
     <div class="months" role="tablist" aria-label="Month">
       ${months.map((m) => `<button role="tab" class="mchip${m === txMonth ? ' on' : ''}" aria-selected="${m === txMonth}" data-m="${m}">${new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'short', year: m.slice(0, 4) === String(new Date().getFullYear()) ? undefined : '2-digit' })}</button>`).join('')}
@@ -1193,18 +1411,18 @@ function renderTxns() {
     </div>
     <div class="tools">
       <input id="tx-q" type="search" placeholder="Search merchants" aria-label="Search transactions" />
-      <select id="tx-acct" aria-label="Account"><option value="">All accounts</option>${dash.accounts.filter((a) => a.type !== 'investment').map((a) => `<option value="${esc(a.account_id)}">${esc(aName(a))} ${esc(aMask(a))}</option>`).join('')}</select>
+      <select id="tx-acct" aria-label="Account"${onlyAcct ? ' hidden' : ''}><option value="">All accounts</option>${dash.accounts.filter((a) => a.type !== 'investment').map((a) => `<option value="${esc(a.account_id)}">${esc(aName(a))} ${esc(aMask(a))}</option>`).join('')}</select>
       <select id="tx-cat" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option value="${esc(c)}">${esc(titleCase(c || null))}</option>`).join('')}</select>
       <span class="muted small num" id="tx-sum"></span>
     </div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th>Account</th><th class="r">Amount</th></tr></thead><tbody id="tx-body"></tbody></table></div>
     <div class="more" id="tx-more"></div>`;
-  el.querySelectorAll<HTMLButtonElement>('.mchip').forEach((x) => (x.onclick = () => { txMonth = x.dataset.m!; txnLimit = 100; renderTxns(); }));
+  el.querySelectorAll<HTMLButtonElement>('.mchip').forEach((x) => (x.onclick = () => { txMonth = x.dataset.m!; txnLimit = 100; renderTxns(onlyAcct); }));
   const draw = () => {
     const q = $<HTMLInputElement>('#tx-q').value.trim().toLowerCase();
     const acct = $<HTMLSelectElement>('#tx-acct').value;
     const cat = $<HTMLSelectElement>('#tx-cat').value;
-    const list = dash.transactions.filter(
+    const list = base.filter(
       (t) => (txMonth === 'all' || monthKey(t.date) === txMonth) && (!acct || t.account_id === acct) && (!cat || (t.pfc_primary ?? '') === cat) &&
         (!q || `${t.merchant_name ?? ''} ${t.name ?? ''}`.toLowerCase().includes(q)),
     );
@@ -1260,6 +1478,7 @@ function bankMenuHtml() {
 async function boot() {
   $('#add-bank-btn').onclick = openLink;
   $('#refresh-btn').onclick = () => sync();
+  window.addEventListener('hashchange', () => { txMonth = 'all'; txnLimit = 100; editingName = false; render(); window.scrollTo(0, 0); });
   const pb = $<HTMLButtonElement>('#privacy-btn');
   const showPrivacy = () => {
     pb.setAttribute('aria-pressed', String(privacy));

@@ -181,6 +181,27 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > *, .col-main > *, .col
 .nw-change .down { color: var(--alert); }
 .nw-note { margin: 4px 0 0; font-size: 11.5px; }
 
+/* ---------- account pages ---------- */
+.alink { color: inherit; text-decoration: none; }
+.alink:hover { color: var(--navy-2); text-decoration: underline; text-underline-offset: 2px; }
+.crumbs a { color: var(--navy-2); font-weight: 600; text-decoration: none; font-size: 14px; }
+.crumbs a:hover { text-decoration: underline; }
+.acct-hero { display: flex; justify-content: space-between; align-items: center; gap: 20px; flex-wrap: wrap; }
+.hero-l { display: flex; gap: 14px; align-items: center; min-width: 0; }
+.hero-l h1 { font-size: 26px; letter-spacing: -0.02em; }
+.hero-mask { font-size: 15px; font-weight: 500; }
+.hero-r { text-align: right; }
+.hero-r .big { font-size: 36px; font-weight: 750; letter-spacing: -0.03em; color: var(--navy); }
+.acct-hero .micon.lg, .acct-hero .bank.md { width: 44px; height: 44px; }
+.acct-hero .micon.lg svg { width: 26px; height: 26px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 0; font-size: 14px; }
+.facts dt { color: var(--ink-2); }
+.facts dd { margin: 0; text-align: right; }
+.acct-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.rename-form { display: flex; gap: 6px; margin-bottom: 4px; }
+.rename-form input { font-size: 18px; min-width: 260px; }
+.item-form input[name="name"] { flex: 1; }
+
 /* ---------- things you track by hand ---------- */
 .micon { flex: none; width: 22px; height: 22px; display: inline-grid; place-items: center; color: var(--navy); }
 .micon svg, .kind svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

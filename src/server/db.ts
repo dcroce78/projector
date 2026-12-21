@@ -151,7 +151,8 @@ for (const [table, col, type] of [
   ['items', 'institution_logo', 'TEXT'],
   ['items', 'institution_meta_at', 'TEXT'],
   ['account_prefs', 'credit_limit', 'REAL'], // your own limit when the bank doesn't share one
-  ['account_prefs', 'loan_kind', 'TEXT'],     // your loan category (mortgage, auto, ...); NULL = guess
+  ['account_prefs', 'loan_kind', 'TEXT'],
+  ['account_prefs', 'nickname', 'TEXT'],      // your name for the account (bank's name is kept)     // your loan category (mortgage, auto, ...); NULL = guess
   ['manual_items', 'loan_kind', 'TEXT'],
 ] as const) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];

@@ -267,6 +267,11 @@ app.patch('/api/accounts/:id', (req, res) => {
     if (h !== true && h !== false && h !== null) return res.status(400).json({ error_code: 'BAD_REQUEST', message: 'hidden must be true, false or null' });
     db.prepare('UPDATE account_prefs SET hidden = ? WHERE account_id = ?').run(h === null ? null : h ? 1 : 0, req.params.id);
   }
+  if ('nickname' in body) {
+    const n = body.nickname;
+    if (n !== null && !(typeof n === 'string' && n.trim().length <= 60)) return res.status(400).json({ error_code: 'BAD_REQUEST', message: 'Names can be up to 60 characters.' });
+    db.prepare('UPDATE account_prefs SET nickname = ? WHERE account_id = ?').run(n && n.trim() ? n.trim() : null, req.params.id);
+  }
   if ('loan_kind' in body) {
     if (body.loan_kind !== null && !LOAN_KINDS.has(body.loan_kind)) return res.status(400).json({ error_code: 'BAD_REQUEST', message: 'Unknown loan type' });
     db.prepare('UPDATE account_prefs SET loan_kind = ? WHERE account_id = ?').run(body.loan_kind, req.params.id);
@@ -373,7 +378,7 @@ const csv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(',')).joi
 app.get('/api/export/transactions.csv', (_req, res) => {
   const rows = db.prepare(`
     SELECT t.date, t.authorized_date, t.merchant_name, t.name, t.amount, t.currency, t.pfc_primary, t.pfc_detailed,
-           t.pending, t.payment_channel, a.name AS account, a.mask, a.type, a.subtype, i.institution_name,
+           t.pending, t.payment_channel, COALESCE(p.nickname, a.name) AS account, a.mask, a.type, a.subtype, i.institution_name,
            COALESCE(p.hidden, 0) AS hidden, t.transaction_id
     FROM transactions t
     LEFT JOIN accounts a ON a.account_id = t.account_id
@@ -419,7 +424,7 @@ app.get('/api/dashboard', (_req, res) => {
   const accounts = db.prepare(`
     SELECT a.account_id, a.item_id, a.name, a.official_name, a.mask, a.type, a.subtype, a.current_balance,
            a.available_balance, a.credit_limit, a.currency, a.updated_at, i.institution_name,
-           p.hidden AS hidden_pref, p.credit_limit AS limit_override, p.loan_kind AS loan_kind_pref,
+           p.hidden AS hidden_pref, p.credit_limit AS limit_override, p.loan_kind AS loan_kind_pref, p.nickname, a.official_name AS bank_name,
            (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.account_id) AS txn_count
     FROM accounts a JOIN items i USING (item_id) LEFT JOIN account_prefs p USING (account_id)
     ORDER BY a.type, a.name`).all();
