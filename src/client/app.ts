@@ -235,7 +235,7 @@ async function reconnect(itemId: string) {
 }
 
 async function removeItem(itemId: string, name: string) {
-  if (!confirm(`Disconnect ${name}? Its accounts and transactions will be removed from Projector.`)) return;
+  if (!confirm(`Disconnect ${name}?\n\nIts accounts and transactions will be removed from Projector.\n\nIf your Plaid account is on the free Trial (10 connections), disconnecting does NOT give the connection back: adding ${name} again uses another one. If it just stopped updating, use Reconnect instead.`)) return;
   try {
     await api(`/api/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
     toast(`${name} disconnected.`);
