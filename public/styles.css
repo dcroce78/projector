@@ -668,3 +668,22 @@ th.sorted .sortarrow { color: var(--navy); }
 .d-row:last-child { border-bottom: 0; }
 .d-row i { width: 12px; height: 12px; border-radius: 3px; }
 .d-row .num.muted { text-align: right; }
+
+/* Coming up: a classic one-week wall calendar */
+.wk { border: 2px solid var(--navy); border-radius: 6px; overflow: hidden; background: #fffdf7; }
+.wk-head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--navy); color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.wk-head div { padding: 5px 6px; text-align: center; border-right: 1px solid rgba(255,255,255,.18); }
+.wk-head div:last-child { border-right: 0; }
+.wk-body { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-height: 150px; }
+.wk-day { border-right: 1px solid #d9d3c3; padding: 5px 5px 8px; min-width: 0; background-image: repeating-linear-gradient(transparent 0 21px, #efe9da 21px 22px); background-position: 0 30px; }
+.wk-day:last-child { border-right: 0; }
+.wk-day.today { background-color: #fff4d6; }
+.wk-num { display: flex; align-items: baseline; gap: 4px; margin-bottom: 4px; font-family: Georgia, 'Times New Roman', serif; }
+.wk-num b { font-size: 20px; color: var(--navy); }
+.wk-num span { font-size: 10px; text-transform: uppercase; color: var(--ink-2); letter-spacing: .05em; }
+.wk-day.today .wk-num b { text-decoration: underline; text-decoration-color: var(--alert); text-underline-offset: 3px; text-decoration-thickness: 2px; }
+.wk-item { font-size: 11px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bill); }
+.wk-item.in { color: var(--in); }
+.wk-amt { font-weight: 700; margin-right: 3px; }
+.wk-name { color: var(--ink-2); }
+@media (max-width: 640px) { .wk-name { display: none; } .wk-num b { font-size: 16px; } }

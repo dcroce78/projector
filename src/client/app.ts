@@ -2,7 +2,7 @@
 // Plaid rules followed here: the browser only ever holds the link_token (and the public_token
 // in transit); every Plaid API call happens on the server.
 
-import { detectStreams, project, iso, toDate, CADENCE_DAYS, type Stream, type Cadence } from './recurring.ts';
+import { detectStreams, project, iso, toDate, CADENCE_DAYS, type Stream, type Cadence, type Projected } from './recurring.ts';
 
 // ---------- Plaid Link types (the CDN script cannot be bundled) ----------
 type LinkHandler = { open: () => void; exit: (o?: { force?: boolean }) => void; destroy: () => void };
@@ -400,17 +400,17 @@ function render() {
   }
 
   const route = parseRoute();
-  const tab: Tab = route?.kind === 'tab' ? route.id : route?.kind === 'holding' ? 'investments' : route ? 'accounts' : 'overview';
+  const tab: Tab = route?.kind === 'tab' ? route.id : route?.kind === 'holding' ? 'investments' : 'overview';
   renderTabs(tab);
   if (route && route.kind !== 'tab') { renderDetailPage(route); wireAll(main); return; }
 
-  main.innerHTML = brokenHtml() + (tab === 'accounts' ? accountsTabHtml() : tab === 'investments' ? investmentsTabHtml() : tab === 'spending' ? spendingTabHtml() : tab === 'debt' ? debtTabHtml() : overviewTabHtml());
+  main.innerHTML = brokenHtml() + (tab === 'investments' ? investmentsTabHtml() : tab === 'spending' ? spendingTabHtml() : tab === 'transactions' ? '<section class="sheet" id="txns"></section>' : tab === 'debt' ? debtTabHtml() : overviewTabHtml());
   wireAll(main);
 }
 
 // Tabs in the top bar. Account, item and holding pages belong to Accounts.
 function renderTabs(active: Tab) {
-  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['accounts', 'Accounts', '#/accounts'], ['investments', 'Investments', '#/investments'], ['spending', 'Cash flow', '#/cash-flow'], ['debt', 'Debt plan', '#/debt']];
+  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['transactions', 'Transactions', '#/transactions'], ['investments', 'Investments', '#/investments'], ['spending', 'Cash flow', '#/cash-flow'], ['debt', 'Debt plan', '#/debt']];
   $('#tabs').innerHTML = tabs.map(([id, label, href]) => `<a class="tab${id === active ? ' on' : ''}" href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
 }
 
@@ -433,9 +433,6 @@ function overviewTabHtml() {
     </div>`;
 }
 
-function accountsTabHtml() {
-  return `<section class="sheet" id="overview">${accountsListHtml()}</section>`;
-}
 
 // Donut of value by account. Three colors at most (the limit that stays colorblind-safe for a pie);
 // anything past the top three is grouped as Other. Every slice is also named in the legend.
@@ -494,8 +491,7 @@ function spendingTabHtml() {
   return `<section class="sheet" id="calendar" aria-label="Bill calendar"></section>
     <section class="sheet" id="income"></section>
     <section class="sheet" id="bills"></section>
-    <div class="row-2"><section class="sheet" id="monthly"></section><section class="sheet" id="categories"></section></div>
-    <section class="sheet" id="txns"></section>`;
+    <div class="row-2"><section class="sheet" id="monthly"></section><section class="sheet" id="categories"></section></div>`;
 }
 
 // Wires whatever is on the page; each part only runs if its section exists.
@@ -763,23 +759,32 @@ function netWorthCardHtml() {
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
         <div class="ov-eq"><span class="muted">Debts</span><span class="num">−${money(debts, 'USD', false)}</span></div>
-        <div class="nw-parts">${parts.filter((p) => Math.abs(p[1]) >= 0.5).map(([l, v, d]) => `<a class="nw-part" href="#/accounts"><span>${l}</span><span class="num${d ? ' debt' : ''}">${d ? '−' : ''}${money(v, 'USD', false)}</span></a>`).join('')}</div>
+        <div class="nw-parts">${parts.filter((p) => Math.abs(p[1]) >= 0.5).map(([l, v, d]) => `<a class="nw-part" href="#/"><span>${l}</span><span class="num${d ? ' debt' : ''}">${d ? '−' : ''}${money(v, 'USD', false)}</span></a>`).join('')}</div>
       </div>
     </div>`;
 }
 
-// Bills and income expected in the next 14 days (from recurring, found and added by you).
+// The next 7 days as a classic one-week wall calendar, with expected bills and income written in.
 function upcomingHtml() {
-  const from = new Date(); from.setDate(from.getDate() + 1);
-  const to = new Date(); to.setDate(to.getDate() + 14);
-  const list = project(streams, from, to);
+  const days: Date[] = [];
+  for (let i = 0; i < 7; i++) { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + i); days.push(d); }
+  const list = project(streams, new Date(new Date().setHours(0, 0, 0, 0)), new Date(days[6].getTime() + 12 * 3600_000));
+  const byDay = new Map<string, Projected[]>();
+  for (const p of list) (byDay.get(p.date) ?? byDay.set(p.date, []).get(p.date)!).push(p);
+  // Bills already paid today show from the actual transactions.
+  const today = todayIso();
   const outSum = list.filter((p) => p.stream.amount > 0).reduce((t, p) => t + p.stream.amount, 0);
   const inSum = list.filter((p) => p.stream.amount < 0).reduce((t, p) => t - p.stream.amount, 0);
   return `<div class="sheet-head"><h2>Coming up</h2><a class="textbtn small" href="#/cash-flow">Calendar</a></div>
-    <div class="muted small" style="margin:-6px 0 8px">Next 14 days: <span class="num">−${money(outSum, 'USD', false)}</span> bills${inSum ? `, <span class="num in">+${money(inSum, 'USD', false)}</span> in` : ''}</div>
-    ${list.map((p) => `<div class="cu-row"><span class="num muted">${new Date(p.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-      <span class="cu-name">${esc(p.stream.label)}</span><span class="num${p.stream.amount < 0 ? ' in' : ''}">${p.stream.amount < 0 ? '+' : '−'}${money(Math.abs(p.stream.amount))}</span></div>`).join('')
-      || '<p class="muted small" style="margin:0">Nothing expected in the next two weeks.</p>'}`;
+    <div class="wk">
+      <div class="wk-head">${days.map((d) => `<div>${d.toLocaleDateString('en-US', { weekday: 'short' })}</div>`).join('')}</div>
+      <div class="wk-body">${days.map((d) => {
+        const k = iso(d), items = byDay.get(k) ?? [];
+        return `<div class="wk-day${k === today ? ' today' : ''}"><div class="wk-num"><b>${d.getDate()}</b>${d.getDate() === 1 || k === today ? `<span>${d.toLocaleDateString('en-US', { month: 'short' })}</span>` : ''}</div>
+          ${items.map((p) => `<div class="wk-item${p.stream.amount < 0 ? ' in' : ''}" title="${esc(p.stream.label)} ${p.stream.amount < 0 ? '+' : '−'}${esc(money(Math.abs(p.stream.amount)))}"><span class="wk-amt">${p.stream.amount < 0 ? '+' : '−'}${chipAmt(p.stream.amount)}</span><span class="wk-name">${esc(p.stream.label)}</span></div>`).join('')}</div>`;
+      }).join('')}</div>
+    </div>
+    <div class="muted small" style="margin-top:8px">Next 7 days: <span class="num">−${money(outSum, 'USD', false)}</span> in bills${inSum ? `, <span class="num in">+${money(inSum, 'USD', false)}</span> coming in` : ''}</div>`;
 }
 
 // Spending this month so far vs the same point last month, and the top categories.
@@ -1207,11 +1212,12 @@ function renderNetWorthChart() {
 }
 
 // ---------- account and item pages (#/account/<id>, #/item/<id>) ----------
-type Tab = 'overview' | 'accounts' | 'investments' | 'spending' | 'debt';
+type Tab = 'overview' | 'investments' | 'spending' | 'transactions' | 'debt';
 type Route = { kind: 'account'; id: string } | { kind: 'item'; id: number } | { kind: 'holding'; id: string } | { kind: 'tab'; id: Tab };
 function parseRoute(): Route | null {
-  const t = location.hash.match(/^#\/(accounts|investments|cash-flow|spending|debt)\/?$/);
-  if (t) return { kind: 'tab', id: (t[1] === 'cash-flow' ? 'spending' : t[1]) as Tab };
+  const t = location.hash.match(/^#\/(accounts|investments|cash-flow|spending|transactions|debt)\/?$/);
+  // Old #/accounts links land on Overview, which lists every account.
+  if (t) return t[1] === 'accounts' ? null : { kind: 'tab', id: (t[1] === 'cash-flow' ? 'spending' : t[1]) as Tab };
   const m = location.hash.match(/^#\/(account|item|holding)\/(.+)$/);
   if (!m) return null;
   if (m[1] === 'holding') return { kind: 'holding', id: decodeURIComponent(m[2]) };
