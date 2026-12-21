@@ -669,21 +669,19 @@ th.sorted .sortarrow { color: var(--navy); }
 .d-row i { width: 12px; height: 12px; border-radius: 3px; }
 .d-row .num.muted { text-align: right; }
 
-/* Coming up: a classic one-week wall calendar */
-.wk { border: 2px solid var(--navy); border-radius: 6px; overflow: hidden; background: #fffdf7; }
-.wk-head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--navy); color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.wk-head div { padding: 5px 6px; text-align: center; border-right: 1px solid rgba(255,255,255,.18); }
-.wk-head div:last-child { border-right: 0; }
-.wk-body { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-height: 150px; }
-.wk-day { border-right: 1px solid #d9d3c3; padding: 5px 5px 8px; min-width: 0; background-image: repeating-linear-gradient(transparent 0 21px, #efe9da 21px 22px); background-position: 0 30px; }
-.wk-day:last-child { border-right: 0; }
-.wk-day.today { background-color: #fff4d6; }
-.wk-num { display: flex; align-items: baseline; gap: 4px; margin-bottom: 4px; font-family: Georgia, 'Times New Roman', serif; }
-.wk-num b { font-size: 20px; color: var(--navy); }
-.wk-num span { font-size: 10px; text-transform: uppercase; color: var(--ink-2); letter-spacing: .05em; }
-.wk-day.today .wk-num b { text-decoration: underline; text-decoration-color: var(--alert); text-underline-offset: 3px; text-decoration-thickness: 2px; }
-.wk-item { font-size: 11px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--bill); }
-.wk-item.in { color: var(--in); }
-.wk-amt { font-weight: 700; margin-right: 3px; }
-.wk-name { color: var(--ink-2); }
-@media (max-width: 640px) { .wk-name { display: none; } .wk-num b { font-size: 16px; } }
+/* Coming up: next 7 days, clean grid matching the bill calendar */
+.wk { display: grid; gap: 4px; }
+.wk-head, .wk-body { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.wk-head div { font-size: 11px; color: var(--ink-3); padding-left: 4px; }
+.wk-day { min-height: 120px; padding: 6px; border-radius: 8px; background: var(--sheet-2); min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.wk-num { display: flex; align-items: center; gap: 4px; }
+.wk-num b { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.wk-num span { font-size: 10px; color: var(--ink-3); }
+.wk-day.today { background: var(--sheet); box-shadow: inset 0 0 0 1px var(--rule); }
+.wk-day.today .wk-num b { color: #fff; background: var(--navy); border-radius: 99px; padding: 0 7px; }
+.wk-item { display: grid; line-height: 1.2; padding: 3px 5px; border-radius: 5px; background: var(--bill-bg); min-width: 0; }
+.wk-item.in { background: var(--in-bg); }
+.wk-amt { font-size: 12px; font-weight: 700; color: var(--bill); font-variant-numeric: tabular-nums; }
+.wk-item.in .wk-amt { color: var(--in); }
+.wk-name { font-size: 10.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) { .wk-name { display: none; } .wk-day { min-height: 70px; padding: 4px; } }

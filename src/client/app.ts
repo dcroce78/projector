@@ -780,8 +780,8 @@ function upcomingHtml() {
       <div class="wk-head">${days.map((d) => `<div>${d.toLocaleDateString('en-US', { weekday: 'short' })}</div>`).join('')}</div>
       <div class="wk-body">${days.map((d) => {
         const k = iso(d), items = byDay.get(k) ?? [];
-        return `<div class="wk-day${k === today ? ' today' : ''}"><div class="wk-num"><b>${d.getDate()}</b>${d.getDate() === 1 || k === today ? `<span>${d.toLocaleDateString('en-US', { month: 'short' })}</span>` : ''}</div>
-          ${items.map((p) => `<div class="wk-item${p.stream.amount < 0 ? ' in' : ''}" title="${esc(p.stream.label)} ${p.stream.amount < 0 ? '+' : '−'}${esc(money(Math.abs(p.stream.amount)))}"><span class="wk-amt">${p.stream.amount < 0 ? '+' : '−'}${chipAmt(p.stream.amount)}</span><span class="wk-name">${esc(p.stream.label)}</span></div>`).join('')}</div>`;
+        return `<div class="wk-day${k === today ? ' today' : ''}"><div class="wk-num"><b>${d.getDate()}</b>${d.getDate() === 1 ? `<span>${d.toLocaleDateString('en-US', { month: 'short' })}</span>` : ''}</div>
+          ${items.map((p) => `<div class="wk-item${p.stream.amount < 0 ? ' in' : ''}" title="${esc(p.stream.label)} ${p.stream.amount < 0 ? '+' : '−'}${esc(money(Math.abs(p.stream.amount)))}"><span class="wk-amt">${p.stream.amount < 0 ? '+' : '−'}${money(Math.abs(p.stream.amount), 'USD', false)}</span><span class="wk-name">${esc(p.stream.label)}</span></div>`).join('')}</div>`;
       }).join('')}</div>
     </div>
     <div class="muted small" style="margin-top:8px">Next 7 days: <span class="num">−${money(outSum, 'USD', false)}</span> in bills${inSum ? `, <span class="num in">+${money(inSum, 'USD', false)}</span> coming in` : ''}</div>`;
