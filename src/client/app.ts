@@ -413,7 +413,7 @@ function render() {
           <section class="sheet" id="monthly"></section>
           <section class="sheet" id="categories"></section>
         </div>
-        ${holdingsHtml()}
+        ${dash.holdings.some((h) => Math.abs(h.value ?? 0) >= 0.005) ? '<section class="sheet" id="holdings"></section>' : ''}
         <section class="sheet" id="txns"></section>
       </div>
       <aside class="col-side">
@@ -445,6 +445,7 @@ function render() {
   renderRecurring('income');
   renderMonthly();
   renderCategories();
+  renderHoldings();
   renderTxns();
 }
 
@@ -1623,18 +1624,44 @@ function renderCategories() {
 }
 
 // ---------- cards, holdings ----------
-function holdingsHtml() {
-  if (!dash.holdings.length) return '';
-  const rows = dash.holdings.map((h) => {
-    const gain = h.value != null && h.cost_basis != null ? h.value - h.cost_basis : null;
-    return `<tr><td>${esc(h.ticker ?? '')} <span class="muted small hname">${esc(h.name ?? '')}</span></td>
+// Investments: one row per holding with a value (zero-value leftovers are hidden), sortable columns.
+const holdSort: { key: 'ticker' | 'name' | 'account' | 'quantity' | 'price' | 'value' | 'gain'; dir: 1 | -1 } = { key: 'value', dir: -1 };
+function renderHoldings() {
+  const el = document.getElementById('holdings');
+  if (!el) return;
+  const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
+  const gainOf = (h: Holding) => (h.value != null && h.cost_basis != null ? h.value - h.cost_basis : null);
+  const val = (h: Holding): string | number | null =>
+    holdSort.key === 'ticker' ? (h.ticker ?? '').toLowerCase() : holdSort.key === 'name' ? (h.name ?? '').toLowerCase()
+    : holdSort.key === 'account' ? (accts.get(h.account_id)?.name ?? '').toLowerCase()
+    : holdSort.key === 'gain' ? gainOf(h) : (h[holdSort.key] as number | null);
+  const list = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005).sort((x, y) => {
+    const a = val(x), b = val(y);
+    if (a == null) return 1; if (b == null) return -1;
+    return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))) * holdSort.dir;
+  });
+  const total = list.reduce((t, h) => t + (h.value ?? 0), 0);
+  const th = (key: typeof holdSort.key, label: string, right = false) =>
+    `<th class="${right ? 'r ' : ''}sortable${holdSort.key === key ? ' sorted' : ''}" aria-sort="${holdSort.key === key ? (holdSort.dir === 1 ? 'ascending' : 'descending') : 'none'}"><button class="sortbtn" data-hsort="${key}">${label}<span class="sortarrow">${holdSort.key === key ? (holdSort.dir === 1 ? '▲' : '▼') : '↕'}</span></button></th>`;
+  const rows = list.map((h) => {
+    const g = gainOf(h);
+    const a = accts.get(h.account_id);
+    return `<tr><td class="sym">${esc(h.ticker ?? '—')}</td><td class="hname">${esc(h.name ?? '')}</td>
+      <td class="muted small">${a ? `<a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>` : ''}</td>
       <td class="r num">${h.quantity != null ? h.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'}</td>
       <td class="r num">${money(h.price)}</td><td class="r num">${money(h.value)}</td>
-      <td class="r num">${gain == null ? '—' : `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}`}</td></tr>`;
+      <td class="r num${g == null ? '' : g >= 0 ? ' in' : ' down'}">${g == null ? '—' : `${g >= 0 ? '+' : '−'}${money(Math.abs(g))}`}</td></tr>`;
   });
-  return `<section class="sheet"><h2 style="margin-bottom:12px">Investments</h2><div class="table-wrap"><table class="hold-table">
-    <thead><tr><th>Holding</th><th class="r">Shares</th><th class="r">Price</th><th class="r">Value</th><th class="r">Gain or loss</th></tr></thead>
-    <tbody>${rows.join('')}</tbody></table></div></section>`;
+  el.innerHTML = `<div class="sheet-head"><h2>Investments</h2><span class="muted small num">${list.length} holdings · ${money(total, 'USD', false)}</span></div>
+    <div class="table-wrap"><table class="hold-table">
+    <thead><tr>${th('ticker', 'Symbol')}${th('name', 'Name')}${th('account', 'Account')}${th('quantity', 'Shares', true)}${th('price', 'Price', true)}${th('value', 'Value', true)}${th('gain', 'Gain or loss', true)}</tr></thead>
+    <tbody>${rows.join('')}</tbody></table></div>`;
+  el.querySelectorAll<HTMLButtonElement>('[data-hsort]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.hsort as typeof holdSort.key;
+    if (holdSort.key === k) holdSort.dir = (holdSort.dir * -1) as 1 | -1;
+    else { holdSort.key = k; holdSort.dir = ['ticker', 'name', 'account'].includes(k) ? 1 : -1; }
+    renderHoldings();
+  }));
 }
 
 // ---------- category picker (applies to every transaction from that merchant) ----------

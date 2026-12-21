@@ -75,6 +75,11 @@ Plaid leaves some transactions as **Other**. Projector fixes them in three layer
    If you set `APP_PASSWORD`, the agent needs it too (HTTP Basic auth). These fixes are stored in your own
    database, not in the repo.
 
+## Ideas for later
+
+- **Teller as a second data source** (free for up to 100 real bank connections, bank and card accounts only):
+  research and a build plan are in [`docs/teller.md`](docs/teller.md).
+
 ## Development
 
 ```sh
