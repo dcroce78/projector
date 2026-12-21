@@ -735,3 +735,11 @@ th.sorted .sortarrow { color: var(--navy); }
 @media (max-width: 760px) { #debtfree .goals { grid-template-columns: 1fr; } }
 #debtfree .goal { background: var(--sheet-2); border-radius: 12px; padding: 14px 16px; }
 #debtfree .ring-bg { stroke: #e2e6ec; }
+
+/* investments summary: stats left, donut right */
+.inv-summary { display: grid; grid-template-columns: minmax(260px, 0.8fr) 1.4fr; gap: 28px; align-items: start; }
+@media (max-width: 960px) { .inv-summary { grid-template-columns: 1fr; } }
+.inv-big { font-size: 40px; font-weight: 800; letter-spacing: -0.03em; color: var(--navy); margin: 2px 0 12px; }
+.inv-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.inv-tiles .tile2:first-child { grid-column: 1 / -1; }
+.inv-pie .donut-wrap { gap: 20px; }

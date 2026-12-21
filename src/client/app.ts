@@ -484,14 +484,18 @@ function investmentsTabHtml() {
   for (const h of hs) byAcct.set(h.account_id, (byAcct.get(h.account_id) ?? 0) + (h.value ?? 0));
   const rows = [...byAcct.entries()].sort((a, b) => b[1] - a[1]);
   const tile = (l: string, v: string, cls = '') => `<div class="tile2"><div class="t2-l">${l}</div><div class="t2-v num ${cls}">${v}</div></div>`;
-  return `<div class="tiles2 hold-tiles">
-      ${tile('Total value', money(total, 'USD', false))}
-      ${tile('Gain or loss', `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain), 'USD', false)}${cost ? ` (${gain >= 0 ? '+' : '−'}${Math.abs((gain / cost) * 100).toFixed(1)}%)` : ''}`, gain >= 0 ? 'in' : 'down')}
-      ${tile('Holdings', String(hs.length))}
-      ${tile('Accounts', String(rows.length))}
-    </div>
-    <section class="sheet"><h2 style="margin-bottom:10px">By account</h2>${donutHtml(rows.map(([id, v]) => [accts.get(id) ? aName(accts.get(id)!) : 'Account', v, id]), total)}
-      <p class="muted small" style="margin:10px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p></section>
+  return `<section class="sheet inv-summary">
+      <div class="inv-stats">
+        <div class="t2-l">Total value</div><div class="inv-big num">${money(total, 'USD', false)}</div>
+        <div class="tiles2 inv-tiles">
+          ${tile('Gain or loss', `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain), 'USD', false)}${cost ? ` (${gain >= 0 ? '+' : '−'}${Math.abs((gain / cost) * 100).toFixed(1)}%)` : ''}`, gain >= 0 ? 'in' : 'down')}
+          ${tile('Holdings', String(hs.length))}
+          ${tile('Accounts', String(rows.length))}
+        </div>
+        <p class="muted small" style="margin:10px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p>
+      </div>
+      <div class="inv-pie"><h3 class="pg-title">By account</h3>${donutHtml(rows.map(([id, v]) => [accts.get(id) ? aName(accts.get(id)!) : 'Account', v, id]), total)}</div>
+    </section>
     <section class="sheet" id="holdings"></section>`;
 }
 
@@ -965,7 +969,7 @@ function debtFreeCardHtml() {
   };
   const focus = debts.find((d) => d.id === r.order.find((id) => (r.payoff[id] ?? 999) > 0));
   return `${head}<div class="goals">${goals.map(goal).join('')}</div>
-    <div class="small muted" style="margin-top:10px">Ring = share paid off in the next 12 months · with ${money(debtExtra, 'USD', false)}/mo extra${focus ? ` · focus now: <strong style="color:var(--ink)">${esc(focus.name)}</strong>${focus.apr != null ? ` (${focus.apr}%)` : ''}` : ''}</div>`;
+    ${focus ? `<div class="small" style="margin-top:10px">Focus now: <strong>${esc(focus.name)}</strong>${focus.apr != null ? ` <span class="muted">(${focus.apr}%)</span>` : ''}</div>` : ''}`;
 }
 
 // Big headline: debt-free date and a progress ring of how much of today's debt goes away in year one.
@@ -2195,7 +2199,7 @@ function renderTxns(onlyAcct = '') {
       <div class="exports"${onlyAcct ? ' hidden' : ''}><a class="btn small ghost" href="/api/export/transactions.csv" download>Export transactions (CSV)</a>
       <a class="btn small ghost" href="/api/export/accounts.csv" download>Export accounts (CSV)</a></div></div>
     <div class="months" role="tablist" aria-label="Month">
-      ${months.map((m) => `<button role="tab" class="mchip${m === txMonth ? ' on' : ''}" aria-selected="${m === txMonth}" data-m="${m}">${new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'short', year: m.slice(0, 4) === String(new Date().getFullYear()) ? undefined : '2-digit' })}</button>`).join('')}
+      ${months.map((m) => `<button role="tab" class="mchip${m === txMonth ? ' on' : ''}" aria-selected="${m === txMonth}" data-m="${m}">${new Date(m + '-15T12:00:00').toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}</button>`).join('')}
       <button role="tab" class="mchip${txMonth === 'all' ? ' on' : ''}" aria-selected="${txMonth === 'all'}" data-m="all">All</button>
     </div>
     <div class="tools">
