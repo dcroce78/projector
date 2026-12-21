@@ -125,8 +125,9 @@ let editingName = false;
 let acctRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
 let nwRange: '1M' | '3M' | '6M' | '1Y' | 'ALL' = 'ALL';
 // Chart: full width above the net worth numbers, or hidden (remembered per browser).
-let nwView: 'wide' | 'hidden' = localStorage.getItem('projector_nw_view') === 'hidden' ? 'hidden' : 'wide';
-function setNwView(v: typeof nwView) { nwView = v; localStorage.setItem('projector_nw_view', v); hideTip(); render(); }
+// Shown on every page load; Hide lasts until the page is reloaded.
+let nwView: 'wide' | 'hidden' = 'wide';
+function setNwView(v: typeof nwView) { nwView = v; hideTip(); render(); }
 const nwShow: Record<'net' | 'assets' | 'debts', boolean> = { net: true, assets: false, debts: false };
 let addManualOpen: '' | 'asset' | 'debt' = '';
 let openStream = '';   // recurring item whose payment history is expanded
@@ -575,7 +576,7 @@ function overviewHtml() {
   return `<div class="overview">
       <div class="ov-net">
         ${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart"></div>'
-          : '<div class="nw-collapsed"><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show</button></span></div>'}
+          : '<div class="nw-collapsed"><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}
         <div class="muted">Net worth</div>
         <div class="big num">${money(assets - debts, 'USD', false)}</div>
         <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
@@ -672,15 +673,15 @@ function renderNetWorthChart() {
   const ranges = { '1M': 30, '3M': 91, '6M': 182, '1Y': 365, ALL: Infinity } as const;
   const data = full.slice(-Math.min(full.length, ranges[nwRange] + 1));
   const chips = (Object.keys(ranges) as (keyof typeof ranges)[]).map((r) =>
-    `<button class="rchip${r === nwRange ? ' on' : ''}" data-range="${r}" aria-pressed="${r === nwRange}">${r === 'ALL' ? 'All' : r}</button>`).join('')
-    + `<span class="nw-tools"><button class="textbtn" data-nw-view="hidden">Hide</button></span>`;
+    `<button class="rchip${r === nwRange ? ' on' : ''}" data-range="${r}" aria-pressed="${r === nwRange}">${r === 'ALL' ? 'All' : r}</button>`).join('');
+  const hideBtn = `<span class="nw-tools"><button class="textbtn" data-nw-view="hidden">Hide chart</button></span>`;
   if (data.length < 2) {
-    el.innerHTML = `<div class="nw-ranges">${chips}</div><p class="muted small">Not enough history yet.</p>`;
+    el.innerHTML = `<div class="nw-top">${hideBtn}</div><p class="muted small">Not enough history yet.</p><div class="nw-ranges">${chips}</div>`;
     el.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
     el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
     return;
   }
-  const W = 360, H = 150, padL = 40, padR = 4, padT = 6, padB = 18;
+  const W = 360, H = 200, padL = 50, padR = 4, padT = 6, padB = 18;
   // The scale fits only the lines that are on, so a few thousand dollars of change is visible
   // even when a house puts net worth in the hundreds of thousands.
   const shown = NW_SERIES.filter((s) => nwShow[s.key]);
@@ -704,18 +705,21 @@ function renderNetWorthChart() {
   const lines = area + shown.map((s) => `<path d="${data.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.key]).toFixed(1)}`).join('')}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
   const last = data[data.length - 1], first = data[0];
   const change = last.net - first.net;
+  const span = nwRange === 'ALL' ? 'Since ' + fmtD(first.date, true) : 'Past ' + ({ '1M': 'month', '3M': '3 months', '6M': '6 months', '1Y': 'year' } as Record<string, string>)[nwRange];
+  // The change sits inside the chart, bottom right, just above the bottom line.
+  const changeTxt = `<text class="nw-change-txt" x="${W - padR - 2}" y="${H - padB - 6}" text-anchor="end"><tspan class="nw-change-span">${span}: </tspan><tspan class="${change >= 0 ? 'up' : 'down'}">${change >= 0 ? '▲' : '▼'} ${money(Math.abs(change), 'USD', false)}</tspan></text>`;
   el.innerHTML = `
-    <div class="nw-ranges" role="group" aria-label="Time range">${chips}</div>
-    <div class="nw-legend" role="group" aria-label="Lines to show">${NW_SERIES.map((s) => `<button class="nw-key${nwShow[s.key] ? ' on' : ''}" data-key="${s.key}" aria-pressed="${nwShow[s.key]}"><i style="background:${s.color}"></i>${s.label}</button>`).join('')}</div>
-    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Net worth, assets and debts from ${fmtD(first.date, true)} to ${fmtD(last.date, true)}">
-      ${grid}${xl}${lines}
+    <div class="nw-top">
+      <div class="nw-legend" role="group" aria-label="Lines to show">${NW_SERIES.map((s) => `<button class="nw-key${nwShow[s.key] ? ' on' : ''}" data-key="${s.key}" aria-pressed="${nwShow[s.key]}"><i style="background:${s.color}"></i>${s.label}</button>`).join('')}</div>
+      ${hideBtn}
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Net worth, assets and debts from ${fmtD(first.date, true)} to ${fmtD(last.date, true)}. ${span}: ${change >= 0 ? 'up' : 'down'} ${money(Math.abs(change), 'USD', false)}">
+      ${grid}${xl}${lines}${changeTxt}
       <line class="nw-cross" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"/>
       ${shown.map((s) => `<circle class="nw-dot" data-k="${s.key}" r="3.5" fill="${s.color}" stroke="#fff" stroke-width="2" visibility="hidden"/>`).join('')}
       <rect class="nw-hit" x="${padL}" y="${padT}" width="${W - padL - padR}" height="${H - padT - padB}" fill="transparent"/>
     </svg>
-    <div class="nw-change small"><span class="muted">${nwRange === 'ALL' ? 'Since ' + fmtD(first.date, true) : 'Over ' + ({ '1M': '1 month', '3M': '3 months', '6M': '6 months', '1Y': '1 year' } as Record<string, string>)[nwRange]}:</span>
-      <strong class="num ${change >= 0 ? 'in' : 'down'}">${change >= 0 ? '▲' : '▼'} ${money(Math.abs(change), 'USD', false)}</strong></div>
-    <p class="muted small nw-note">Past days are rebuilt from transactions. Investments and homes show today’s value.</p>`;
+    <div class="nw-ranges" role="group" aria-label="Time range">${chips}</div>`;
   el.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
   el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
   el.querySelectorAll<HTMLButtonElement>('[data-key]').forEach((b) => (b.onclick = () => {

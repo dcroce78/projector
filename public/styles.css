@@ -159,7 +159,13 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > *, .col-main > *, .col
 .topbar .btn.topadd:hover:not(:disabled) { background: #e8eef7; }
 
 /* ---------- net worth chart ---------- */
-.nw-ranges { display: flex; gap: 4px; margin-bottom: 8px; align-items: center; flex-wrap: wrap; }
+.nw-ranges { display: flex; gap: 4px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
+.nw-top { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 2px; }
+.nw-top .nw-legend { flex: 1; margin-bottom: 0; }
+.nw-change-txt { font-size: 13px; font-weight: 700; paint-order: stroke; stroke: var(--sheet); stroke-width: 3px; }
+.nw-change-txt .nw-change-span { fill: var(--ink-2); font-weight: 500; }
+.nw-change-txt .up { fill: var(--in); }
+.nw-change-txt .down { fill: var(--alert); }
 .nw-tools { margin-left: auto; display: flex; gap: 10px; font-size: 12.5px; }
 .nw-tools .textbtn { color: var(--ink-2); }
 .nw-tools .textbtn:hover { color: var(--navy); }
@@ -168,8 +174,8 @@ main > *, .row-2 > *, .cal2 > *, .overview > *, .layout > *, .col-main > *, .col
 .rchip { font: inherit; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--rule); background: none; color: var(--ink-2); cursor: pointer; }
 .rchip:hover { color: var(--ink); }
 .rchip.on { background: var(--navy); border-color: var(--navy); color: #fff; }
-.nw-legend { display: flex; gap: 4px; margin-bottom: 4px; flex-wrap: wrap; }
-.nw-key { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--ink-3); cursor: pointer; }
+.nw-legend { display: flex; gap: 2px; margin-bottom: 4px; flex-wrap: wrap; }
+.nw-key { font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--ink-3); cursor: pointer; }
 .nw-key i { opacity: .35; }
 .nw-key.on { color: var(--ink); border-color: var(--rule); }
 .nw-key.on i { opacity: 1; }
