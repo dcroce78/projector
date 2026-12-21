@@ -24,7 +24,8 @@ type Item = {
   institution_logo: string | null; institution_color: string | null; tx_status: string | null;
   error_code: string | null; error_message: string | null; product_notes: string | null; last_synced_at: string | null;
 };
-type Status = { appName: string; env: string; configured: boolean; syncing: boolean; items: Item[] };
+type SyncProgress = { running: boolean; startedAt: string | null; order: string[]; state: Record<string, { status: 'waiting' | 'syncing' | 'ok' | 'error'; added?: number; error?: string }> };
+type Status = { appName: string; env: string; configured: boolean; syncing: boolean; items: Item[]; sync_progress?: SyncProgress };
 type Account = {
   account_id: string; item_id: string; name: string; official_name: string | null; mask: string | null; type: string;
   subtype: string | null; current_balance: number | null; available_balance: number | null; credit_limit: number | null;
@@ -255,12 +256,41 @@ async function removeItem(itemId: string, name: string) {
 }
 
 // ---------- sync ----------
+// While a sync runs, poll its progress and show it on the bank logos and in their menu.
+let liveProgress: SyncProgress | null = null;
+function showProgress(p: SyncProgress | null) {
+  liveProgress = p;
+  const items = itemById();
+  if (p?.running) {
+    const done = p.order.filter((id) => ['ok', 'error'].includes(p.state[id]?.status)).length;
+    const cur = p.order.find((id) => p.state[id]?.status === 'syncing');
+    $('#sync-status').textContent = `Syncing ${Math.min(done + 1, p.order.length)} of ${p.order.length}${cur ? ` · ${items.get(cur)?.institution_name ?? ''}` : ''}…`;
+  }
+  const menu = document.getElementById('bank-menu');
+  if (menu && st?.items.length) {
+    const wasOpen = menu.querySelector('details')?.open;
+    menu.innerHTML = bankMenuHtml();
+    if (wasOpen) menu.querySelector('details')!.open = true;
+    menu.querySelectorAll<HTMLButtonElement>('[data-reconnect]').forEach((x) => (x.onclick = () => reconnect(x.dataset.reconnect!)));
+    menu.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((x) => (x.onclick = () => removeItem(x.dataset.remove!, x.dataset.name!)));
+  }
+}
+
 async function sync() {
   const btn = $<HTMLButtonElement>('#refresh-btn');
   btn.disabled = true;
   $('#sync-status').textContent = 'Syncing…';
+  let polling = true;
+  const poll = async () => {
+    while (polling) {
+      try { const s = await api<Status>('/api/status'); if (polling && s.sync_progress) showProgress(s.sync_progress); } catch { /* keep going */ }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  };
+  poll();
   try {
     const r = await api('/api/sync', { body: {} });
+    polling = false;
     if (r.skipped) toast(`Just synced. Try again in ${r.next_allowed_in_s}s.`);
     if (!r.skipped) {
       const failed = (r.results ?? []).filter((x: any) => !x.ok);
@@ -269,9 +299,12 @@ async function sync() {
   } catch (e: any) {
     toast(e.message, true);
   } finally {
+    polling = false;
     btn.disabled = false;
   }
   await refreshAll();
+  // Keep the per-bank results visible in the menu until the next page load.
+  if (st.sync_progress?.order.length) showProgress(st.sync_progress);
 }
 
 // ---------- rendering ----------
@@ -1676,13 +1709,22 @@ function renderTxns(onlyAcct = '') {
 }
 
 // ---------- connected banks ----------
+function syncLine(i: Item, importing: boolean | '' | null) {
+  const p = liveProgress?.state[i.item_id];
+  if (p?.status === 'waiting') return '<span class="sp-wait">Waiting…</span>';
+  if (p?.status === 'syncing') return '<span class="sp-run">Syncing…</span>';
+  if (p?.status === 'error') return `<span class="sp-err">⚠ Didn’t update${p.error ? ` (${esc(p.error)})` : ''}</span>`;
+  if (p?.status === 'ok') return `<span class="sp-ok">✓ Updated${p.added ? ` · ${p.added} new` : ''}</span>`;
+  return i.error_code ? 'needs you to sign in again' : importing ? 'importing history' : `synced ${ago(i.last_synced_at)}`;
+}
+
 // Connected banks live in the top bar: small logos that open a menu with status and actions.
 function bankMenuHtml() {
   const counts = new Map<string, number>();
   for (const a of all.accounts) counts.set(a.item_id, (counts.get(a.item_id) ?? 0) + 1);
   const broken = st.items.some((i) => i.error_code);
   return `<details class="bankmenu">
-    <summary aria-label="Connected banks">${st.items.map((i) => `<span class="bm-badge${i.error_code ? ' err' : ''}">${badge(i)}</span>`).join('')}${broken ? '<span class="bm-dot" aria-hidden="true"></span>' : ''}</summary>
+    <summary aria-label="Connected banks">${st.items.map((i) => `<span class="bm-badge${i.error_code ? ' err' : ''}${liveProgress?.running ? ` sync-${liveProgress.state[i.item_id]?.status ?? 'ok'}` : liveProgress?.state[i.item_id]?.status === 'error' ? ' sync-error' : ''}">${badge(i)}</span>`).join('')}${broken ? '<span class="bm-dot" aria-hidden="true"></span>' : ''}</summary>
     <div class="bm-panel">
       <h3>Connected banks</h3>
       ${st.items.map((i) => {
@@ -1692,7 +1734,7 @@ function bankMenuHtml() {
         return `<div class="bankrow${i.error_code ? ' err' : ''}">
           ${badge(i, 'md')}
           <div class="acct-main"><div class="l1"><strong>${esc(name)}</strong></div>
-            <div class="l2 muted small">${counts.get(i.item_id) ?? 0} accounts · ${i.error_code ? 'needs you to sign in again' : importing ? 'importing history' : `synced ${ago(i.last_synced_at)}`}${notes.length ? ` · ${esc(notes.join(', '))} unavailable` : ''}</div></div>
+            <div class="l2 muted small">${counts.get(i.item_id) ?? 0} accounts · ${syncLine(i, importing)}${notes.length ? ` · ${esc(notes.join(', '))} unavailable` : ''}</div></div>
           ${i.error_code ? `<button class="btn small primary" data-reconnect="${esc(i.item_id)}">Reconnect</button>` : ''}
           <button class="btn small ghost quiet" data-remove="${esc(i.item_id)}" data-name="${esc(name)}">Disconnect</button>
         </div>`;

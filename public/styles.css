@@ -520,3 +520,14 @@ th.sorted .sortarrow { color: var(--navy); }
 .catsel { font: inherit; font-size: 12px; padding: 1px 18px 1px 8px; border-radius: 99px; border: 1px solid transparent; background: var(--sheet-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23566175' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 6px center / 8px 5px; color: var(--ink-2); cursor: pointer; appearance: none; -webkit-appearance: none; field-sizing: content; }
 .catsel:hover { border-color: var(--rule); color: var(--ink); }
 .catsel.other { background-color: #fff4d6; color: #6b4a00; }
+
+/* sync progress on the bank logos and in their menu */
+.bm-badge.sync-waiting { opacity: .35; }
+.bm-badge.sync-syncing { animation: bm-pulse 1s ease-in-out infinite; }
+.bm-badge.sync-error { box-shadow: 0 0 0 2px #ff6b5e; }
+@keyframes bm-pulse { 50% { opacity: .4; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .bm-badge.sync-syncing { animation: none; outline: 2px solid #fff; } }
+.sp-wait { color: var(--ink-3); }
+.sp-run { color: var(--navy-2); font-weight: 600; }
+.sp-ok { color: var(--in); font-weight: 600; }
+.sp-err { color: var(--alert); font-weight: 600; }

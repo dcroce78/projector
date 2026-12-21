@@ -27,19 +27,37 @@ let running: Promise<SyncResult[]> | null = null;
 
 export type SyncResult = { item_id: string; ok: boolean; added: number; modified: number; removed: number; error?: string };
 
+// Live progress of the current (or last) sync, for the top bar: per connection
+// waiting -> syncing -> ok | error, plus how many new transactions came in.
+export type SyncProgress = {
+  running: boolean;
+  startedAt: string | null;
+  order: string[];
+  state: Record<string, { status: 'waiting' | 'syncing' | 'ok' | 'error'; added?: number; error?: string }>;
+};
+export const progress: SyncProgress = { running: false, startedAt: null, order: [], state: {} };
+
 // Only one sync at a time across the whole app; concurrent callers share the same run.
 export function syncAll(itemIds?: string[]): Promise<SyncResult[]> {
   if (running) return running;
   running = (async () => {
-    const items = db.prepare('SELECT * FROM items ORDER BY created_at').all() as ItemRow[];
+    const items = (db.prepare('SELECT * FROM items ORDER BY created_at').all() as ItemRow[])
+      .filter((i) => !itemIds || itemIds.includes(i.item_id));
+    progress.running = true;
+    progress.startedAt = new Date().toISOString();
+    progress.order = items.map((i) => i.item_id);
+    progress.state = Object.fromEntries(items.map((i) => [i.item_id, { status: 'waiting' as const }]));
     const out: SyncResult[] = [];
     for (const item of items) {
-      if (itemIds && !itemIds.includes(item.item_id)) continue;
-      out.push(await syncItem(item));
+      progress.state[item.item_id] = { status: 'syncing' };
+      const r = await syncItem(item);
+      progress.state[item.item_id] = r.ok ? { status: 'ok', added: r.added } : { status: 'error', error: r.error };
+      out.push(r);
     }
     return out;
   })().finally(() => {
     running = null;
+    progress.running = false;
   });
   return running;
 }

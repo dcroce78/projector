@@ -6,7 +6,7 @@ import { config, plaidConfigured } from './config.ts';
 import { db, clientUserId, type ItemRow } from './db.ts';
 import { encrypt, decrypt } from './crypto.ts';
 import { plaid, plaidError, describeError } from './plaid.ts';
-import { syncAll, isSyncing } from './sync.ts';
+import { syncAll, isSyncing, progress } from './sync.ts';
 import { builtinCategory } from './merchants.ts';
 
 const app = express();
@@ -70,6 +70,7 @@ app.get('/api/status', (_req, res) => {
     env: config.plaidEnv,
     configured: plaidConfigured(),
     syncing: isSyncing(),
+    sync_progress: progress,
     items,
   });
 });
