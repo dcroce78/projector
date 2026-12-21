@@ -34,6 +34,7 @@ type Account = {
 type Txn = {
   transaction_id: string; account_id: string; date: string; amount: number; currency: string | null; name: string | null;
   merchant_name: string | null; pfc_primary: string | null; pfc_detailed: string | null; pending: number; logo_url: string | null;
+  merchant_key?: string; recategorized?: boolean;
 };
 type Liability = { account_id: string; kind: string; [k: string]: any };
 type Holding = { account_id: string; name: string | null; ticker: string | null; type: string | null; quantity: number | null; price: number | null; value: number | null; cost_basis: number | null };
@@ -1113,7 +1114,10 @@ const usageLevel = (pct: number) => (pct >= 50 ? 'high' : pct >= 30 ? 'mid' : 'l
 const usageWord = { low: 'Good', mid: 'Getting high', high: 'High' } as const;
 
 function creditUsageHtml() {
-  const cards = dash.accounts.filter((a) => a.type === 'credit');
+  // Most used first (% of limit); cards without a known limit go last, biggest balance first.
+  const pctOf = (a: Account) => { const l = limitOf(a); return l ? Math.max(0, a.current_balance ?? 0) / l : -1; };
+  const cards = dash.accounts.filter((a) => a.type === 'credit')
+    .sort((x, y) => pctOf(y) - pctOf(x) || (y.current_balance ?? 0) - (x.current_balance ?? 0));
   if (!cards.length) return '';
   const items = itemById();
   const known = cards.filter((a) => limitOf(a));
@@ -1175,6 +1179,7 @@ function loansHtml() {
   const items = itemById();
   const connected = dash.accounts.filter((a) => a.type === 'loan');
   const manual = dash.manual.filter((m) => m.kind === 'loan');
+  // Biggest balance first, connected and hand-entered loans together.
   const rows = [
     ...connected.map((a) => {
       const l = dash.liabilities.find((x) => x.account_id === a.account_id);
@@ -1184,18 +1189,18 @@ function loansHtml() {
       const k = loanKindOf(a);
       const inst = items.get(a.item_id)?.institution_name;
       const bits = [rate != null ? `<strong class="num">${rate}%</strong>` : '', pay != null ? `${money(pay)}/mo` : '', l?.next_payment_due_date ? `due ${fmtDue(l.next_payment_due_date)}` : ''].filter(Boolean);
-      return `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span>
+      return { bal: a.current_balance ?? 0, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span>
         <div class="acct-main"><div class="l1"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</div>
           <div class="l2 muted small">${loanKindSelect('data-loan-acct', a.account_id, k)}${inst ? ` · ${esc(inst)}` : ''}</div>
           ${bits.length ? `<div class="l2 muted small">${bits.join(' · ')}</div>` : ''}</div>
-        <span class="num">${money(a.current_balance, 'USD', false)}</span></div>`;
+        <span class="num">${money(a.current_balance, 'USD', false)}</span></div>` };
     }),
     ...manual.map((m) => {
       const k = manualLoanKind(m);
-      return `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span><div class="acct-main"><div class="l1"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div>
-        <div class="l2 muted small">${loanKindSelect('data-loan-manual', m.id, k)} · entered by you</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>`;
+      return { bal: m.value, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span><div class="acct-main"><div class="l1"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div>
+        <div class="l2 muted small">${loanKindSelect('data-loan-manual', m.id, k)} · entered by you</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>` };
     }),
-  ];
+  ].sort((x, y) => y.bal - x.bal).map((r) => r.html);
   const total = connected.reduce((t, a) => t + (a.current_balance ?? 0), 0) + manual.reduce((t, m) => t + m.value, 0);
   return `<div class="side-head"><h2 class="side-title">Loans</h2>${rows.length ? `<span class="num">${money(total, 'USD', false)}</span>` : ''}</div>
     ${rows.join('') || '<p class="muted small" style="margin:0">No loans yet. Connect your lender with <strong>+ Add connection</strong>, or use <strong>+ Add debt</strong> under Debts to enter one by hand.</p>'}`;
@@ -1599,6 +1604,22 @@ function holdingsHtml() {
     <tbody>${rows.join('')}</tbody></table></div></section>`;
 }
 
+// ---------- category picker (applies to every transaction from that merchant) ----------
+const CATEGORIES = ['FOOD_AND_DRINK', 'GENERAL_MERCHANDISE', 'GENERAL_SERVICES', 'ENTERTAINMENT', 'TRANSPORTATION', 'TRAVEL',
+  'RENT_AND_UTILITIES', 'HOME_IMPROVEMENT', 'PERSONAL_CARE', 'MEDICAL', 'GOVERNMENT_AND_NON_PROFIT', 'BANK_FEES',
+  'INCOME', 'TRANSFER_IN', 'TRANSFER_OUT', 'LOAN_PAYMENTS', 'OTHER'];
+function catSelect(t: Txn) {
+  const cur = t.pfc_primary ?? 'OTHER';
+  if (!t.merchant_key) return `<span class="pill">${esc(titleCase(cur))}</span>`;
+  return `<select class="catsel${cur === 'OTHER' ? ' other' : ''}" data-mkey="${esc(t.merchant_key)}" data-mname="${esc(t.merchant_name ?? t.name ?? '')}" aria-label="Category for ${esc(t.merchant_name ?? t.name ?? '')}" title="Changes every transaction from this merchant">
+    ${CATEGORIES.map((c) => `<option value="${c}"${c === cur ? ' selected' : ''}>${esc(titleCase(c))}</option>`).join('')}</select>`;
+}
+function wireCatSelects(root: ParentNode) {
+  root.querySelectorAll<HTMLSelectElement>('.catsel').forEach((x) => (x.onchange = () =>
+    mutate('/api/categories', 'POST', { items: [{ key: x.dataset.mkey, category: x.value }], source: 'user' },
+      `All ${x.dataset.mname} transactions are now ${titleCase(x.value)}.`)));
+}
+
 // ---------- transactions ----------
 function renderTxns(onlyAcct = '') {
   const el = $('#txns');
@@ -1641,11 +1662,12 @@ function renderTxns(onlyAcct = '') {
       return `<tr>
         <td class="num" style="white-space:nowrap">${esc(new Date(t.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}</td>
         <td><div class="merchant">${t.logo_url ? `<img src="${esc(t.logo_url)}" alt="" loading="lazy">` : ''}<span>${esc(t.merchant_name ?? t.name ?? '')}</span>${t.pending ? '<span class="pill">Pending</span>' : ''}</div></td>
-        <td><span class="pill">${esc(titleCase(t.pfc_primary))}</span></td>
+        <td>${catSelect(t)}</td>
         <td><div class="merchant small">${badge(a ? items.get(a.item_id) : undefined)}<span class="muted">${esc(a ? `${aName(a)} ${aMask(a)}` : '')}</span></div></td>
         <td class="r num${inflow ? ' in' : ''}">${inflow ? '+' : ''}${money(Math.abs(t.amount), t.currency ?? 'USD')}</td></tr>`;
     }).join('') || '<tr><td colspan="5" class="muted">No transactions match.</td></tr>';
     $('#tx-more').innerHTML = list.length > txnLimit ? `<button class="btn ghost small" id="tx-more-btn">Show ${Math.min(200, list.length - txnLimit)} more</button>` : '';
+    wireCatSelects($('#tx-body'));
     const more = document.getElementById('tx-more-btn');
     if (more) more.onclick = () => { txnLimit += 200; draw(); };
   };

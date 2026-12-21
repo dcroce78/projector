@@ -54,6 +54,27 @@ a while.
   `/oauth-return`).
 - **Capital One** shares only about 90 days of history and no pending transactions.
 
+## Categories
+
+Plaid leaves some transactions as **Other**. Projector fixes them in three layers:
+
+1. **Built-in list** of well-known merchants (eBay, Amazon, Verizon, gas chains, streaming, software…) in
+   `src/server/merchants.ts`. Pull requests that add chains or online services are welcome. Please don't add
+   local businesses.
+2. **In the app:** click a transaction's category in the Transactions table and pick another. It applies to
+   every transaction from that merchant, past and future, and always wins.
+3. **With an AI agent** (Claude Code or similar), to clear a backlog in one go. Tell it:
+
+   > Categorize my uncategorized Projector transactions. `GET http://localhost:9012/api/categories/uncategorized`
+   > lists merchants still marked Other (key, sample name, count, total). For each one you can identify, pick a
+   > Plaid category (FOOD_AND_DRINK, GENERAL_MERCHANDISE, GENERAL_SERVICES, ENTERTAINMENT, TRANSPORTATION, TRAVEL,
+   > RENT_AND_UTILITIES, HOME_IMPROVEMENT, PERSONAL_CARE, MEDICAL, GOVERNMENT_AND_NON_PROFIT, BANK_FEES) and save them with
+   > `POST http://localhost:9012/api/categories` and body `{"source":"reviewed","items":[{"key":"...","category":"..."}]}`.
+   > Leave anything you can't identify.
+
+   If you set `APP_PASSWORD`, the agent needs it too (HTTP Basic auth). These fixes are stored in your own
+   database, not in the repo.
+
 ## Development
 
 ```sh

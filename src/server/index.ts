@@ -7,6 +7,7 @@ import { db, clientUserId, type ItemRow } from './db.ts';
 import { encrypt, decrypt } from './crypto.ts';
 import { plaid, plaidError, describeError } from './plaid.ts';
 import { syncAll, isSyncing } from './sync.ts';
+import { builtinCategory } from './merchants.ts';
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -364,6 +365,58 @@ app.delete('/api/recurring/dismissed', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- merchant category fixes ----------
+
+// Same normalization everywhere: "AMAZON MKTPLACE PMTS*2K4" and "Amazon Mktplace Pmts" match.
+export const merchantKey = (merchant: string | null, name: string | null) =>
+  (merchant || name || '').toLowerCase().replace(/^refund:?\s*/, '').replace(/[#*].*$/, '').replace(/\d{3,}/g, '').replace(/[^a-z&' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+const PFC_PRIMARY = new Set(['INCOME', 'TRANSFER_IN', 'TRANSFER_OUT', 'LOAN_PAYMENTS', 'LOAN_DISBURSEMENTS', 'BANK_FEES', 'ENTERTAINMENT',
+  'FOOD_AND_DRINK', 'GENERAL_MERCHANDISE', 'HOME_IMPROVEMENT', 'MEDICAL', 'PERSONAL_CARE', 'GENERAL_SERVICES',
+  'GOVERNMENT_AND_NON_PROFIT', 'TRANSPORTATION', 'TRAVEL', 'RENT_AND_UTILITIES', 'OTHER']);
+
+function categoryOverrides(): Map<string, { category: string; source: string }> {
+  return new Map((db.prepare('SELECT merchant_key, category, source FROM merchant_categories').all() as any[]).map((r) => [r.merchant_key, r]));
+}
+// Order: a category you set in the app always wins; otherwise, only when Plaid said OTHER (or nothing),
+// use a reviewed fix, then the built-in list of well-known merchants.
+function applyCategory<T extends { merchant_name: string | null; name: string | null; pfc_primary: string | null }>(t: T, ov: ReturnType<typeof categoryOverrides>): T & { merchant_key: string; recategorized?: boolean } {
+  const key = merchantKey(t.merchant_name, t.name);
+  const o = ov.get(key);
+  const plaidOther = !t.pfc_primary || t.pfc_primary === 'OTHER';
+  const cat = o?.source === 'user' ? o.category : plaidOther ? o?.category ?? builtinCategory(key) : null;
+  if (cat && cat !== t.pfc_primary) return { ...t, merchant_key: key, pfc_primary: cat, recategorized: true };
+  return { ...t, merchant_key: key };
+}
+
+// Merchants Plaid left as OTHER, with a sample, for reviewing in bulk.
+app.get('/api/categories/uncategorized', (_req, res) => {
+  const ov = categoryOverrides();
+  const rows = db.prepare(`SELECT merchant_name, name, amount, pfc_detailed, payment_channel FROM transactions WHERE pfc_primary IS NULL OR pfc_primary = 'OTHER'`).all() as any[];
+  const by = new Map<string, { key: string; sample: string; count: number; total: number; channel: string | null }>();
+  for (const r of rows) {
+    const key = merchantKey(r.merchant_name, r.name);
+    if (!key || ov.has(key) || builtinCategory(key)) continue;
+    const e = by.get(key) ?? { key, sample: r.merchant_name || r.name, count: 0, total: 0, channel: r.payment_channel };
+    e.count++; e.total += r.amount;
+    by.set(key, e);
+  }
+  res.json([...by.values()].sort((a, b) => b.count - a.count));
+});
+
+// Body: { items: [{ key, category }], source?: 'reviewed' | 'user' }
+app.post('/api/categories', (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  const source = req.body?.source === 'user' ? 'user' : 'reviewed';
+  const bad = items.find((i: any) => typeof i?.key !== 'string' || !i.key || !PFC_PRIMARY.has(i?.category));
+  if (bad) return res.status(400).json({ message: `Bad item: ${JSON.stringify(bad)}` });
+  const up = db.prepare(`INSERT INTO merchant_categories (merchant_key, category, source, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(merchant_key) DO UPDATE SET category = excluded.category, source = excluded.source, updated_at = excluded.updated_at`);
+  const now = new Date().toISOString();
+  db.exec('BEGIN'); try { for (const i of items) up.run(i.key, i.category, source, now); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+  res.json({ saved: items.length });
+});
+
 // ---------- CSV export ----------
 
 const csvCell = (v: unknown) => {
@@ -389,7 +442,9 @@ app.get('/api/export/transactions.csv', (_req, res) => {
     'Date', 'Authorized date', 'Merchant', 'Description', 'Amount', 'Currency', 'Category', 'Detailed category',
     'Pending', 'Channel', 'Account', 'Account mask', 'Account type', 'Account subtype', 'Bank', 'Account hidden', 'Transaction ID',
   ]];
-  for (const r of rows) {
+  const ov = categoryOverrides();
+  for (const r0 of rows) {
+    const r = applyCategory(r0 as any, ov) as any;
     out.push([
       r.date, r.authorized_date, r.merchant_name, r.name,
       // Spreadsheet convention: money out negative, money in positive (Plaid's sign is the reverse).
@@ -435,13 +490,15 @@ app.get('/api/dashboard', (_req, res) => {
            pfc_confidence, pending, payment_channel, logo_url
     FROM transactions WHERE date >= ? ORDER BY date DESC, transaction_id`).all(since.toISOString().slice(0, 10));
   // Note: transactions older than 25 months aren't sent; the net worth chart's "All" covers what is.
+  const ov = categoryOverrides();
+  const txOut = (transactions as any[]).map((t) => applyCategory(t, ov));
   const liabilities = (db.prepare('SELECT account_id, kind, data FROM liabilities').all() as { account_id: string; kind: string; data: string }[]).map(
     (l) => ({ account_id: l.account_id, kind: l.kind, ...JSON.parse(l.data) }),
   );
   const holdings = db.prepare('SELECT account_id, security_id, name, ticker, type, quantity, price, value, cost_basis, currency FROM holdings ORDER BY value DESC').all();
   const manual = db.prepare('SELECT id, kind, name, value, loan_kind, updated_at FROM manual_items ORDER BY kind, name').all();
   const snapshots = db.prepare('SELECT account_id, date, balance FROM balance_snapshots ORDER BY date').all();
-  res.json({ accounts, transactions, liabilities, holdings, manual, snapshots });
+  res.json({ accounts, transactions: txOut, liabilities, holdings, manual, snapshots });
 });
 
 // ---------- static frontend ----------

@@ -106,6 +106,14 @@ CREATE TABLE IF NOT EXISTS balance_snapshots (
   PRIMARY KEY (account_id, date)
 );
 
+-- Category fixes per merchant (Plaid leaves many as OTHER). key = normalized merchant name.
+CREATE TABLE IF NOT EXISTS merchant_categories (
+  merchant_key TEXT PRIMARY KEY,
+  category     TEXT NOT NULL,           -- a Plaid personal_finance_category primary, e.g. FOOD_AND_DRINK
+  source       TEXT NOT NULL,           -- 'reviewed' (bulk review) or 'user' (changed in the app)
+  updated_at   TEXT NOT NULL
+);
+
 -- Recurring bills: ones you add yourself, and detected ones you removed.
 CREATE TABLE IF NOT EXISTS recurring_custom (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
