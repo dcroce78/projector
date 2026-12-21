@@ -468,6 +468,6 @@ main { grid-template-columns: minmax(0, 1fr); }
   .tools input, .tools select { flex: 1 1 140px; min-width: 0; max-width: 100%; }
 }
 @media (max-width: 640px) {
-  .rec-table [data-rm-stream] { font-size: 0; padding: 4px 8px; }
-  .rec-table [data-rm-stream]::after { content: "✕"; font-size: 13px; }
+  .rec-table td:last-child .btn[data-rm-stream] { font-size: 0; padding: 4px 8px; }
+  .rec-table td:last-child .btn[data-rm-stream]::after { content: "✕"; font-size: 13px; }
 }
