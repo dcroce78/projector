@@ -333,7 +333,7 @@ app.patch('/api/manual/:id', (req, res) => {
   const b = manualBody(req.body ?? {}, true, cur);
   if (b.error) return res.status(400).json({ message: b.error });
   const pick = <K extends keyof ManualIn>(k: K) => (k in b ? b[k] : cur[k]);
-  const changedValue = ['value', 'name', 'quantity', 'unit_price'].some((k) => k in b);
+  const changedValue = ['value', 'quantity', 'unit_price'].some((k) => k in b);
   db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, quantity = ?, unit = ?, unit_price = ?, symbol = ?, updated_at = ? WHERE id = ?')
     .run(pick('kind'), pick('name'), pick('value'), pick('loan_kind'), pick('quantity'), pick('unit'), pick('unit_price'), pick('symbol'),
       changedValue ? new Date().toISOString() : cur.updated_at, cur.id);
