@@ -411,7 +411,17 @@ function render() {
 // Tabs in the top bar. Account, item and holding pages belong to Accounts.
 function renderTabs(active: Tab) {
   const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['transactions', 'Transactions', '#/transactions'], ['investments', 'Investments', '#/investments'], ['spending', 'Cash flow', '#/cash-flow'], ['debt', 'Debt plan', '#/debt']];
-  $('#tabs').innerHTML = tabs.map(([id, label, href]) => `<a class="tab${id === active ? ' on' : ''}" href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+  // Small line icons; on phones the tabs become a bottom bar with icon + short label.
+  const icon: Record<Tab, string> = {
+    overview: '<path d="M4 11.5 12 5l8 6.5V20h-5v-5h-6v5H4z"/>',
+    transactions: '<path d="M5 6h14M5 12h14M5 18h9"/>',
+    investments: '<path d="M4 18l5-6 4 3 7-8M14 7h6v6"/>',
+    spending: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+    debt: '<path d="M12 4v16M8 8h6a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h7"/>',
+  };
+  const short: Record<Tab, string> = { overview: 'Overview', transactions: 'Activity', investments: 'Invest', spending: 'Cash flow', debt: 'Debt' };
+  $('#tabs').innerHTML = tabs.map(([id, label, href]) => `<a class="tab${id === active ? ' on' : ''}" href="${href}"${id === active ? ' aria-current="page"' : ''}>
+    <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${icon[id]}</svg><span class="lbl-long">${label}</span><span class="lbl-short">${short[id]}</span></a>`).join('');
 }
 
 const hasHoldings = () => dash.holdings.some((h) => Math.abs(h.value ?? 0) >= 0.005);
@@ -2245,7 +2255,7 @@ function bankMenuHtml() {
   for (const a of all.accounts) counts.set(a.item_id, (counts.get(a.item_id) ?? 0) + 1);
   const broken = st.items.some((i) => i.error_code);
   return `<details class="bankmenu">
-    <summary aria-label="Connected banks">${st.items.map((i) => `<span class="bm-badge${i.error_code ? ' err' : ''}${liveProgress?.running ? ` sync-${liveProgress.state[i.item_id]?.status ?? 'ok'}` : liveProgress?.state[i.item_id]?.status === 'error' ? ' sync-error' : ''}">${badge(i)}</span>`).join('')}${broken ? '<span class="bm-dot" aria-hidden="true"></span>' : ''}</summary>
+    <summary aria-label="Connected banks">${st.items.length > 3 ? `<span class="bm-more">+${st.items.length - 3}</span>` : ''}${st.items.map((i) => `<span class="bm-badge${i.error_code ? ' err' : ''}${liveProgress?.running ? ` sync-${liveProgress.state[i.item_id]?.status ?? 'ok'}` : liveProgress?.state[i.item_id]?.status === 'error' ? ' sync-error' : ''}">${badge(i)}</span>`).join('')}${broken ? '<span class="bm-dot" aria-hidden="true"></span>' : ''}</summary>
     <div class="bm-panel">
       <h3>Connected banks</h3>
       ${st.items.map((i) => {

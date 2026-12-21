@@ -685,3 +685,44 @@ th.sorted .sortarrow { color: var(--navy); }
 .wk-item.in .wk-amt { color: var(--in); }
 .wk-name { font-size: 10.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 640px) { .wk-name { display: none; } .wk-day { min-height: 70px; padding: 4px; } }
+
+/* ---------- nav icons; phone layout: one-row top bar + bottom tab bar ---------- */
+.ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.tab { display: inline-flex; align-items: center; gap: 7px; }
+.tab .ico { width: 16px; height: 16px; opacity: .85; }
+.tab .lbl-short { display: none; }
+#refresh-btn { gap: 6px; }
+#refresh-btn .ico { width: 16px; height: 16px; }
+.bm-more { display: none; }
+@media (max-width: 640px) {
+  .topbar { flex-wrap: nowrap; padding: 8px 10px; gap: 6px; }
+  .brand { gap: 6px; min-width: 0; }
+  .wordmark { font-size: 17px; }
+  .topbar .badge { display: none; }
+  .topbar .actions { width: auto; flex: 1; justify-content: flex-end; gap: 4px; min-width: 0; }
+  .topbar .actions .btn { padding: 6px 8px; }
+  #refresh-btn .lbl, .btn.privacy .plabel { display: none; }
+  .topbar .btn.topadd::after { content: ''; }
+  .topbar .btn.topadd { font-size: 18px; line-height: 1; padding: 4px 10px; }
+  /* bank logos: first three plus a +N count */
+  #bank-menu { flex: 0 1 auto; overflow: visible; }
+  .bm-badge:nth-child(n+5) { display: none; }
+  .bm-more { display: inline-grid; place-items: center; order: 9; margin-left: 4px; font-size: 11px; font-weight: 700; color: #fff; background: rgba(255,255,255,.18); border-radius: 99px; padding: 1px 6px; }
+  .bankmenu > summary { padding: 3px 4px; }
+  /* tabs: fixed bottom bar */
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; margin: 0; width: auto; order: 0; overflow: visible;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; background: var(--navy); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 14px rgba(15,27,45,.18); }
+  .tab { flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 10.5px; border-radius: 8px; justify-content: center; }
+  .tab .ico { width: 20px; height: 20px; opacity: 1; }
+  .tab .lbl-long { display: none; }
+  .tab .lbl-short { display: block; }
+  main { padding-bottom: 86px; }
+  .toast { bottom: 80px; }
+  .bm-panel { top: 56px; }
+}
+/* desktop top bar: never wrap labels; drop extras as the window narrows */
+.tab, .topbar .btn, #sync-status { white-space: nowrap; }
+@media (max-width: 1500px) and (min-width: 641px) { #sync-status { display: none; } }
+@media (max-width: 1300px) and (min-width: 641px) { .tab .ico { display: none; } .tab { padding: 7px 9px; } .btn.privacy .plabel, #refresh-btn .lbl { display: none; } }
+@media (max-width: 1100px) and (min-width: 641px) { .topadd-label { display: none; } .topbar .btn.topadd::after { content: 'Add'; } .bm-badge:nth-child(n+6) { display: none; } }
+@media (max-width: 1100px) and (min-width: 641px) { .bm-more { display: inline-grid; place-items: center; order: 9; margin-left: 4px; font-size: 11px; font-weight: 700; color: #fff; background: rgba(255,255,255,.18); border-radius: 99px; padding: 1px 6px; } }
