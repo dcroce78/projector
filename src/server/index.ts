@@ -270,6 +270,13 @@ app.patch('/api/accounts/:id', (req, res) => {
     if (h !== true && h !== false && h !== null) return res.status(400).json({ error_code: 'BAD_REQUEST', message: 'hidden must be true, false or null' });
     db.prepare('UPDATE account_prefs SET hidden = ? WHERE account_id = ?').run(h === null ? null : h ? 1 : 0, req.params.id);
   }
+  for (const k of ['apr_override', 'min_override'] as const) {
+    if (k in body) {
+      const v = body[k];
+      if (v !== null && !(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < (k === 'apr_override' ? 100 : 1e7))) return res.status(400).json({ error_code: 'BAD_REQUEST', message: `Bad ${k}` });
+      db.prepare(`UPDATE account_prefs SET ${k} = ? WHERE account_id = ?`).run(v, req.params.id);
+    }
+  }
   if ('nickname' in body) {
     const n = body.nickname;
     if (n !== null && !(typeof n === 'string' && n.trim().length <= 60)) return res.status(400).json({ error_code: 'BAD_REQUEST', message: 'Names can be up to 60 characters.' });
@@ -295,7 +302,7 @@ const LOAN_KINDS = new Set(['mortgage', 'auto', 'student', 'personal', 'heloc', 
 
 const MANUAL_KINDS = new Set(['home', 'car', 'other', 'loan', 'metal', 'crypto', 'collectible']);
 const UNITS = new Set(['oz', 'g', 'kg', 'coin']);
-type ManualIn = { kind?: string; name?: string; value?: number; loan_kind?: string | null; quantity?: number | null; unit?: string | null; unit_price?: number | null; symbol?: string | null };
+type ManualIn = { kind?: string; name?: string; value?: number; loan_kind?: string | null; quantity?: number | null; unit?: string | null; unit_price?: number | null; symbol?: string | null; rate?: number | null; min_payment?: number | null };
 
 function manualBody(b: any, partial: boolean, cur?: any): ManualIn & { error?: string } {
   const out: ManualIn = {};
@@ -303,6 +310,8 @@ function manualBody(b: any, partial: boolean, cur?: any): ManualIn & { error?: s
   if (!partial || 'kind' in b) { if (!MANUAL_KINDS.has(b.kind)) return { error: 'Pick what kind it is.' }; out.kind = b.kind; }
   if (!partial || 'name' in b) { if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 80) return { error: 'Give it a name.' }; out.name = b.name.trim(); }
   if ('loan_kind' in b) { if (b.loan_kind !== null && !LOAN_KINDS.has(b.loan_kind)) return { error: 'Unknown loan type' }; out.loan_kind = b.loan_kind; }
+  if ('rate' in b) { if (b.rate !== null && !(num(b.rate) && b.rate < 100)) return { error: 'Enter a rate between 0 and 100.' }; out.rate = b.rate; }
+  if ('min_payment' in b) { if (b.min_payment !== null && !num(b.min_payment)) return { error: 'Enter a monthly payment.' }; out.min_payment = b.min_payment; }
   const kind = out.kind ?? cur?.kind;
   if (kind === 'metal' || kind === 'crypto') {
     // Priced items: amount × price per unit. The stored value is kept in sync for totals and history.
@@ -334,8 +343,8 @@ app.patch('/api/manual/:id', (req, res) => {
   if (b.error) return res.status(400).json({ message: b.error });
   const pick = <K extends keyof ManualIn>(k: K) => (k in b ? b[k] : cur[k]);
   const changedValue = ['value', 'quantity', 'unit_price'].some((k) => k in b);
-  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, quantity = ?, unit = ?, unit_price = ?, symbol = ?, updated_at = ? WHERE id = ?')
-    .run(pick('kind'), pick('name'), pick('value'), pick('loan_kind'), pick('quantity'), pick('unit'), pick('unit_price'), pick('symbol'),
+  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, quantity = ?, unit = ?, unit_price = ?, symbol = ?, rate = ?, min_payment = ?, updated_at = ? WHERE id = ?')
+    .run(pick('kind'), pick('name'), pick('value'), pick('loan_kind'), pick('quantity'), pick('unit'), pick('unit_price'), pick('symbol'), pick('rate'), pick('min_payment'),
       changedValue ? new Date().toISOString() : cur.updated_at, cur.id);
   res.json({ ok: true });
 });
@@ -499,7 +508,7 @@ app.get('/api/dashboard', (_req, res) => {
   const accounts = db.prepare(`
     SELECT a.account_id, a.item_id, a.name, a.official_name, a.mask, a.type, a.subtype, a.current_balance,
            a.available_balance, a.credit_limit, a.currency, a.updated_at, i.institution_name,
-           p.hidden AS hidden_pref, p.credit_limit AS limit_override, p.loan_kind AS loan_kind_pref, p.nickname, a.official_name AS bank_name,
+           p.hidden AS hidden_pref, p.credit_limit AS limit_override, p.loan_kind AS loan_kind_pref, p.nickname, p.apr_override, p.min_override, a.official_name AS bank_name,
            (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.account_id) AS txn_count
     FROM accounts a JOIN items i USING (item_id) LEFT JOIN account_prefs p USING (account_id)
     ORDER BY a.type, a.name`).all();
@@ -516,7 +525,7 @@ app.get('/api/dashboard', (_req, res) => {
     (l) => ({ account_id: l.account_id, kind: l.kind, ...JSON.parse(l.data) }),
   );
   const holdings = db.prepare('SELECT account_id, security_id, name, ticker, type, quantity, price, value, cost_basis, currency FROM holdings ORDER BY value DESC').all();
-  const manual = db.prepare('SELECT id, kind, name, value, loan_kind, quantity, unit, unit_price, symbol, updated_at FROM manual_items ORDER BY kind, name').all();
+  const manual = db.prepare('SELECT id, kind, name, value, loan_kind, quantity, unit, unit_price, symbol, rate, min_payment, updated_at FROM manual_items ORDER BY kind, name').all();
   const snapshots = db.prepare('SELECT account_id, date, balance FROM balance_snapshots ORDER BY date').all();
   res.json({ accounts, transactions: txOut, liabilities, holdings, manual, snapshots });
 });

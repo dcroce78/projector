@@ -31,6 +31,7 @@ type Account = {
   subtype: string | null; current_balance: number | null; available_balance: number | null; credit_limit: number | null;
   currency: string | null; institution_name: string | null;
   hidden_pref: number | null; txn_count: number; limit_override: number | null; loan_kind_pref: string | null; nickname: string | null;
+  apr_override: number | null; min_override: number | null;
 };
 type Txn = {
   transaction_id: string; account_id: string; date: string; amount: number; currency: string | null; name: string | null;
@@ -44,7 +45,8 @@ type RecurringCfg = {
   dismissed: { stream_key: string; label: string | null }[];
 };
 type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan' | 'metal' | 'crypto' | 'collectible'; name: string; value: number; loan_kind: string | null;
-  quantity: number | null; unit: string | null; unit_price: number | null; symbol: string | null; updated_at: string };
+  quantity: number | null; unit: string | null; unit_price: number | null; symbol: string | null;
+  rate: number | null; min_payment: number | null; updated_at: string };
 type Snapshot = { account_id: string; date: string; balance: number | null };
 type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[] };
 
@@ -398,24 +400,30 @@ function render() {
   }
 
   const route = parseRoute();
-  if (route) { renderDetailPage(route); return; }
+  const tab: Tab = route?.kind === 'tab' ? route.id : route ? 'accounts' : 'overview';
+  renderTabs(tab);
+  if (route && route.kind !== 'tab') { renderDetailPage(route); wireAll(main); return; }
 
-  // Desktop: main column + a sidebar with the last 48 hours. Narrow screens: one column,
-  // with the sidebar slotted right after net worth.
-  main.innerHTML = `
-    ${brokenHtml()}
-    <div class="layout">
+  main.innerHTML = brokenHtml() + (tab === 'accounts' ? accountsTabHtml() : tab === 'spending' ? spendingTabHtml() : tab === 'debt' ? debtTabHtml() : overviewTabHtml());
+  wireAll(main);
+}
+
+// Tabs in the top bar. Account, item and holding pages belong to Accounts.
+function renderTabs(active: Tab) {
+  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['accounts', 'Accounts', '#/accounts'], ['spending', 'Cash flow', '#/cash-flow'], ['debt', 'Debt plan', '#/debt']];
+  $('#tabs').innerHTML = tabs.map(([id, label, href]) => `<a class="tab${id === active ? ' on' : ''}" href="${href}"${id === active ? ' aria-current="page"' : ''}>${label}</a>`).join('');
+}
+
+const hasHoldings = () => dash.holdings.some((h) => Math.abs(h.value ?? 0) >= 0.005);
+
+function overviewTabHtml() {
+  return `<div class="layout">
       <div class="col-main">
-        <section class="sheet" id="overview">${overviewHtml()}</section>
-        <section class="sheet" id="calendar" aria-label="Bill calendar"></section>
-        <section class="sheet" id="income"></section>
-        <section class="sheet" id="bills"></section>
+        <section class="sheet" id="nwcard">${netWorthCardHtml()}</section>
         <div class="row-2">
-          <section class="sheet" id="monthly"></section>
-          <section class="sheet" id="categories"></section>
+          <section class="sheet" id="upcoming">${upcomingHtml()}</section>
+          <section class="sheet" id="thismonth">${thisMonthHtml()}</section>
         </div>
-        ${dash.holdings.some((h) => Math.abs(h.value ?? 0) >= 0.005) ? '<section class="sheet" id="holdings"></section>' : ''}
-        <section class="sheet" id="txns"></section>
       </div>
       <aside class="col-side">
         <section class="sheet side" id="recent">${recentHtml()}</section>
@@ -423,7 +431,23 @@ function render() {
         <section class="sheet side" id="loans">${loansHtml()}</section>
       </aside>
     </div>`;
+}
 
+function accountsTabHtml() {
+  return `<section class="sheet" id="overview">${accountsListHtml()}</section>
+    ${hasHoldings() ? '<section class="sheet" id="holdings"></section>' : ''}`;
+}
+
+function spendingTabHtml() {
+  return `<section class="sheet" id="calendar" aria-label="Bill calendar"></section>
+    <section class="sheet" id="income"></section>
+    <section class="sheet" id="bills"></section>
+    <div class="row-2"><section class="sheet" id="monthly"></section><section class="sheet" id="categories"></section></div>
+    <section class="sheet" id="txns"></section>`;
+}
+
+// Wires whatever is on the page; each part only runs if its section exists.
+function wireAll(main: HTMLElement) {
   main.querySelectorAll<HTMLButtonElement>('[data-hide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.hide!)}`, 'PATCH', { hidden: true })));
   main.querySelectorAll<HTMLButtonElement>('[data-unhide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.unhide!)}`, 'PATCH', { hidden: false })));
   const sh = document.getElementById('toggle-hidden');
@@ -434,21 +458,23 @@ function render() {
   const menu = $('#bank-menu');
   menu.querySelectorAll<HTMLButtonElement>('[data-reconnect]').forEach((x) => (x.onclick = () => reconnect(x.dataset.reconnect!)));
   menu.querySelectorAll<HTMLButtonElement>('[data-remove]').forEach((x) => (x.onclick = () => removeItem(x.dataset.remove!, x.dataset.name!)));
-  wireCredit();
+  if (document.getElementById('credit')) wireCredit();
   wireManual(main);
   main.querySelectorAll<HTMLSelectElement>('[data-loan-acct]').forEach((x) => (x.onchange = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.loanAcct!)}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
   main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
-  renderNetWorthChart();
+  if (document.getElementById('nw-chart')) renderNetWorthChart();
   main.querySelectorAll<HTMLButtonElement>('[data-nw-view]').forEach((b) => (b.onclick = () => setNwView(b.dataset.nwView as typeof nwView)));
   main.querySelectorAll<HTMLButtonElement>('[data-rcat]').forEach((b) => (b.onclick = () => { recentCat = b.dataset.rcat ?? ''; render(); }));
-  renderCalendar();
-  renderRecurring('bills');
-  renderRecurring('income');
-  renderMonthly();
-  renderCategories();
-  renderHoldings();
-  renderTxns();
+  if (document.getElementById('calendar')) renderCalendar();
+  if (document.getElementById('bills')) renderRecurring('bills');
+  if (document.getElementById('income')) renderRecurring('income');
+  if (document.getElementById('monthly')) renderMonthly();
+  if (document.getElementById('categories')) renderCategories();
+  if (document.getElementById('holdings')) renderHoldings();
+  if (document.getElementById('txns') && !parseRoute()?.kind.match(/account/)) renderTxns();
+  if (document.getElementById('debtplan')) wireDebtPlan(main);
 }
+
 
 function wireAddBank(root: ParentNode) {
   root.querySelectorAll<HTMLButtonElement>('[data-add-bank]').forEach((x) => {
@@ -664,6 +690,196 @@ function overviewHtml() {
     </div>`;
 }
 
+// ---------- Overview tab pieces ----------
+function netWorthCardHtml() {
+  const visible = all.accounts.filter((a) => !isHidden(a));
+  const sumT = (types: string[]) => visible.filter((a) => types.includes(groupOf(a))).reduce((t, a) => t + (a.current_balance ?? 0), 0);
+  const man = (kinds: Manual['kind'][]) => dash.manual.filter((m) => kinds.includes(m.kind)).reduce((t, m) => t + m.value, 0);
+  const parts: [string, number, boolean][] = [
+    ['Cash', sumT(['depository']), false], ['Investments', sumT(['investment']), false],
+    ['Alternative', man(['metal', 'crypto', 'collectible']), false], ['Property & vehicles', man(['home', 'car', 'other']) + sumT(['other']), false],
+    ['Credit cards', sumT(['credit']), true], ['Loans', sumT(['loan']) + man(['loan']), true],
+  ];
+  const assets = parts.filter((p) => !p[2]).reduce((t, p) => t + p[1], 0);
+  const debts = parts.filter((p) => p[2]).reduce((t, p) => t + p[1], 0);
+  return `<div class="nwgrid">
+      <div class="nwgrid-chart">${nwView === 'wide' ? '<div id="nw-chart" class="nw-chart"></div>'
+        : '<div class="nw-collapsed"><span class="nw-tools"><button class="textbtn" data-nw-view="wide">Show chart</button></span></div>'}</div>
+      <div class="nwgrid-num">
+        <div class="muted">Net worth</div>
+        <div class="big num">${money(assets - debts, 'USD', false)}</div>
+        <div class="ov-eq"><span class="muted">Assets</span><span class="num">${money(assets, 'USD', false)}</span></div>
+        <div class="ov-eq"><span class="muted">Debts</span><span class="num">−${money(debts, 'USD', false)}</span></div>
+        <div class="nw-parts">${parts.filter((p) => Math.abs(p[1]) >= 0.5).map(([l, v, d]) => `<a class="nw-part" href="#/accounts"><span>${l}</span><span class="num${d ? ' debt' : ''}">${d ? '−' : ''}${money(v, 'USD', false)}</span></a>`).join('')}</div>
+      </div>
+    </div>`;
+}
+
+// Bills and income expected in the next 14 days (from recurring, found and added by you).
+function upcomingHtml() {
+  const from = new Date(); from.setDate(from.getDate() + 1);
+  const to = new Date(); to.setDate(to.getDate() + 14);
+  const list = project(streams, from, to);
+  const outSum = list.filter((p) => p.stream.amount > 0).reduce((t, p) => t + p.stream.amount, 0);
+  const inSum = list.filter((p) => p.stream.amount < 0).reduce((t, p) => t - p.stream.amount, 0);
+  return `<div class="sheet-head"><h2>Coming up</h2><a class="textbtn small" href="#/cash-flow">Calendar</a></div>
+    <div class="muted small" style="margin:-6px 0 8px">Next 14 days: <span class="num">−${money(outSum, 'USD', false)}</span> bills${inSum ? `, <span class="num in">+${money(inSum, 'USD', false)}</span> in` : ''}</div>
+    ${list.map((p) => `<div class="cu-row"><span class="num muted">${new Date(p.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+      <span class="cu-name">${esc(p.stream.label)}</span><span class="num${p.stream.amount < 0 ? ' in' : ''}">${p.stream.amount < 0 ? '+' : '−'}${money(Math.abs(p.stream.amount))}</span></div>`).join('')
+      || '<p class="muted small" style="margin:0">Nothing expected in the next two weeks.</p>'}`;
+}
+
+// Spending this month so far vs the same point last month, and the top categories.
+function thisMonthHtml() {
+  const now = new Date();
+  const key = ym(now), lastKey = addMonths(key, -1), dom = now.getDate();
+  const spent = (k: string, upTo = 31) => dash.transactions.filter((t) => isSpending(t) && monthKey(t.date) === k && Number(t.date.slice(8)) <= upTo).reduce((x, t) => x + t.amount, 0);
+  const cur = spent(key), prevSame = spent(lastKey, dom);
+  const by = new Map<string, number>();
+  for (const t of dash.transactions) if (isSpending(t) && monthKey(t.date) === key) by.set(t.pfc_primary ?? '', (by.get(t.pfc_primary ?? '') ?? 0) + t.amount);
+  const top = [...by.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const max = top[0]?.[1] ?? 1;
+  const diff = cur - prevSame;
+  return `<div class="sheet-head"><h2>${monthLabel(key, true).split(' ')[0]} so far</h2><a class="textbtn small" href="#/cash-flow">Cash flow</a></div>
+    <div class="tm-big num">${money(cur, 'USD', false)}</div>
+    <div class="muted small" style="margin-bottom:10px">${diff >= 0 ? '▲' : '▼'} ${money(Math.abs(diff), 'USD', false)} vs ${monthLabel(lastKey)} 1–${dom}</div>
+    ${top.map(([k, v]) => `<div class="cat-row"><span>${esc(titleCase(k))}</span><div><div class="cat-fill" style="width:${(v / max) * 100}%"></div></div><span class="amt num">${money(v, 'USD', false)}</span></div>`).join('')}`;
+}
+
+// Accounts tab: the full Assets and Debts lists.
+function accountsListHtml() {
+  const visible = all.accounts.filter((a) => !isHidden(a));
+  const hidden = all.accounts.filter(isHidden);
+  return `<div class="sheet-head"><h2>Accounts</h2>
+      ${hidden.length ? `<button class="btn small ghost" id="toggle-hidden">${showHidden ? 'Stop showing' : 'View'} ${hidden.length} hidden account${hidden.length > 1 ? 's' : ''}</button>` : ''}</div>
+    <div class="overview two">
+      ${columnHtml('Assets', ASSET_GROUPS, visible, hidden)}
+      ${columnHtml('Debts', DEBT_GROUPS, visible, hidden)}
+    </div>`;
+}
+
+// ---------- Debt plan ----------
+type Debt = { id: string; kind: 'acct' | 'manual'; name: string; sub: string; balance: number; apr: number | null; aprSrc: string; min: number | null; minSrc: string; isMortgage: boolean };
+let debtExtra = Number(localStorage.getItem('projector_debt_extra') ?? 200) || 0;
+let debtMortgages = localStorage.getItem('projector_debt_mortgages') === '1';
+
+function debtList(): Debt[] {
+  const items = itemById();
+  const out: Debt[] = [];
+  for (const a of dash.accounts) {
+    if (a.type !== 'credit' && a.type !== 'loan') continue;
+    const bal = a.current_balance ?? 0;
+    if (bal <= 0.5) continue;
+    const l = dash.liabilities.find((x) => x.account_id === a.account_id);
+    let apr: number | null = null, aprSrc = '', min: number | null = null, minSrc = '';
+    if (a.type === 'credit') {
+      const p = (l?.aprs ?? []).find((x: any) => x.apr_type === 'purchase_apr')?.apr_percentage ?? null;
+      apr = a.apr_override ?? p; aprSrc = a.apr_override != null ? 'yours' : p != null ? 'bank' : '';
+      const m = l?.minimum_payment_amount ?? null;
+      min = a.min_override ?? (m && m > 0 ? m : null); minSrc = a.min_override != null ? 'yours' : min != null ? 'bank' : '';
+      if (min == null) { min = Math.max(25, Math.round(bal * 0.01 + (bal * (apr ?? 22)) / 1200)); minSrc = 'estimate'; }
+    } else {
+      const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage ?? null;
+      apr = a.apr_override ?? rate; aprSrc = a.apr_override != null ? 'yours' : rate != null ? 'bank' : '';
+      const m = loanModel(a);
+      min = a.min_override ?? (m ? Math.round(m.required * 100) / 100 : l?.next_payment_amount ?? l?.next_monthly_payment ?? null);
+      minSrc = a.min_override != null ? 'yours' : min != null ? 'bank' : '';
+    }
+    out.push({ id: a.account_id, kind: 'acct', name: aName(a), sub: `${items.get(a.item_id)?.institution_name ?? ''} · ${a.type === 'loan' ? LOAN_KIND_LABEL[loanKindOf(a)] : 'Credit card'}`,
+      balance: bal, apr, aprSrc, min, minSrc, isMortgage: a.type === 'loan' && ['mortgage', 'heloc'].includes(loanKindOf(a)) });
+  }
+  for (const m of dash.manual) {
+    if (m.kind !== 'loan' || m.value <= 0.5) continue;
+    const k = manualLoanKind(m);
+    out.push({ id: String(m.id), kind: 'manual', name: mName(m), sub: `Entered by you · ${LOAN_KIND_LABEL[k]}`, balance: m.value,
+      apr: m.rate, aprSrc: m.rate != null ? 'yours' : '', min: m.min_payment, minSrc: m.min_payment != null ? 'yours' : '', isMortgage: ['mortgage', 'heloc'].includes(k) });
+  }
+  return out;
+}
+
+type PlanResult = { months: number; interest: number; order: string[]; payoff: Record<string, number>; stuck: boolean };
+// Month by month: interest accrues, every debt gets its minimum, and everything left over (your extra plus
+// the minimums of debts already paid off) goes to the current target. Avalanche targets the highest rate,
+// snowball the smallest balance. "Minimums only" pays each minimum and never rolls money over.
+function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball' | 'minimums'): PlanResult {
+  const bal = new Map(debts.map((d) => [d.id, d.balance]));
+  const budget = debts.reduce((t, d) => t + (d.min ?? 0), 0) + (method === 'minimums' ? 0 : extra);
+  const target = [...debts].sort((a, b) => method === 'snowball' ? a.balance - b.balance : (b.apr ?? 0) - (a.apr ?? 0) || a.balance - b.balance);
+  const payoff: Record<string, number> = {};
+  let interest = 0, month = 0;
+  while ([...bal.values()].some((v) => v > 0.005) && month < 600) {
+    month++;
+    for (const d of debts) { const b = bal.get(d.id)!; if (b > 0) { const i = (b * (d.apr ?? 0)) / 1200; bal.set(d.id, b + i); interest += i; } }
+    let avail = budget;
+    for (const d of debts) { const b = bal.get(d.id)!; if (b > 0) { const p = Math.min(d.min ?? 0, b, avail); bal.set(d.id, b - p); avail -= p; } }
+    if (method !== 'minimums') for (const d of target) { if (avail <= 0) break; const b = bal.get(d.id)!; if (b > 0) { const p = Math.min(avail, b); bal.set(d.id, b - p); avail -= p; } }
+    for (const d of debts) if (bal.get(d.id)! <= 0.005 && payoff[d.id] == null) payoff[d.id] = month;
+  }
+  return { months: month, interest, order: target.map((d) => d.id), payoff, stuck: month >= 600 };
+}
+
+function debtTabHtml() {
+  const all0 = debtList();
+  const debts = all0.filter((d) => debtMortgages || !d.isMortgage);
+  const missing = debts.filter((d) => d.apr == null || d.min == null);
+  const ready = missing.length === 0 && debts.length > 0;
+  const fmtM = (n: number) => monthYear(addMonthsTo(n));
+  const av = ready ? simulate(debts, debtExtra, 'avalanche') : null;
+  const sn = ready ? simulate(debts, debtExtra, 'snowball') : null;
+  const mn = ready ? simulate(debts, 0, 'minimums') : null;
+  const best = av && sn ? (av.interest <= sn.interest ? 'avalanche' : 'snowball') : null;
+  const card = (key: 'avalanche' | 'snowball', r: PlanResult, title: string, desc: string) => `<div class="plan-card${best === key ? ' best' : ''}">
+      <div class="plan-top"><h3>${title}</h3>${best === key ? '<span class="pill best-pill">Least interest</span>' : ''}</div>
+      <div class="muted small">${desc}</div>
+      <div class="t2-l" style="margin-top:12px">Debt-free</div><div class="po-big">${r.stuck ? 'Not at this pace' : fmtM(r.months)}</div>
+      <div class="muted">${r.stuck ? 'Payments don’t cover the interest; add more per month.' : `${spanText(r.months)} · ${money(r.interest, 'USD', false)} interest`}</div>
+      ${mn && !r.stuck && !mn.stuck ? `<div class="small in" style="margin-top:6px">${spanText(mn.months - r.months)} sooner and ${money(Math.max(0, mn.interest - r.interest), 'USD', false)} less interest than minimums only</div>` : ''}
+    </div>`;
+  const rateCell = (d: Debt) => d.apr != null
+    ? `<button class="textbtn num" data-edit-apr="${esc(d.kind)}:${esc(d.id)}" title="Change">${d.apr}%</button>${d.aprSrc === 'yours' ? ' <span class="muted small">(yours)</span>' : ''}`
+    : `<button class="btn small primary" data-edit-apr="${esc(d.kind)}:${esc(d.id)}">Set rate</button>`;
+  const minCell = (d: Debt) => d.min != null
+    ? `<button class="textbtn num" data-edit-min="${esc(d.kind)}:${esc(d.id)}" title="Change">${money(d.min)}</button>${d.minSrc === 'estimate' ? ' <span class="muted small">(est.)</span>' : d.minSrc === 'yours' ? ' <span class="muted small">(yours)</span>' : ''}`
+    : `<button class="btn small primary" data-edit-min="${esc(d.kind)}:${esc(d.id)}">Set payment</button>`;
+  const pos = (r: PlanResult | null, id: string) => (r ? `<span class="ord">${r.order.indexOf(id) + 1}</span> ${r.payoff[id] ? fmtM(r.payoff[id]) : '—'}` : '—');
+  return `<section class="sheet" id="debtplan">
+      <div class="sheet-head"><h2>Debt plan</h2><span class="muted small">Estimates from balances, rates and minimum payments</span></div>
+      <div class="plan-controls">
+        <label>Extra each month, on top of minimums <span class="money-in">$<input id="debt-extra" type="number" min="0" step="25" value="${debtExtra}"></span></label>
+        <label class="chk"><input type="checkbox" id="debt-mort"${debtMortgages ? ' checked' : ''}> Include mortgages</label>
+      </div>
+      ${!debts.length ? '<p class="muted">No debts to plan. Nice.</p>'
+        : !ready ? `<div class="alert"><span>Set the missing interest rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} below to see the plan.</span></div>`
+        : `<div class="plan-cards">${card('avalanche', av!, 'Avalanche', 'Pay the highest interest rate first. Usually saves the most money.')}${card('snowball', sn!, 'Snowball', 'Pay the smallest balance first. Quick wins keep you going.')}</div>`}
+      <div class="table-wrap"><table class="debt-table">
+        <thead><tr><th>Debt</th><th class="r">Balance</th><th class="r">Rate</th><th class="r">Monthly minimum</th><th>Avalanche: order, paid off</th><th>Snowball: order, paid off</th></tr></thead>
+        <tbody>${debts.sort((a, b) => (av?.order.indexOf(a.id) ?? 0) - (av?.order.indexOf(b.id) ?? 0)).map((d) => `<tr>
+          <td><div>${d.kind === 'acct' ? `<a class="alink" href="#/account/${encodeURIComponent(d.id)}">${esc(d.name)}</a>` : `<a class="alink" href="#/item/${d.id}">${esc(d.name)}</a>`}</div><div class="muted small">${esc(d.sub)}</div></td>
+          <td class="r num">${money(d.balance)}</td><td class="r">${rateCell(d)}</td><td class="r">${minCell(d)}</td>
+          <td>${pos(av, d.id)}</td><td>${pos(sn, d.id)}</td></tr>`).join('')}</tbody></table></div>
+      ${!debtMortgages && all0.some((d) => d.isMortgage) ? `<p class="muted small" style="margin:10px 0 0">Mortgages are left out (usually low rate and long term). Tick “Include mortgages” to add them.</p>` : ''}
+      <p class="muted small" style="margin:6px 0 0">Your extra payment plus the minimum of each debt you pay off rolls into the next target. Card minimums marked “est.” are guesses (1% of the balance plus interest, at least $25); click any rate or payment to set your own.</p>
+    </section>`;
+}
+
+function wireDebtPlan(main: HTMLElement) {
+  const ex = main.querySelector<HTMLInputElement>('#debt-extra');
+  if (ex) ex.onchange = () => { debtExtra = Math.max(0, Number(ex.value) || 0); localStorage.setItem('projector_debt_extra', String(debtExtra)); render(); };
+  const mo = main.querySelector<HTMLInputElement>('#debt-mort');
+  if (mo) mo.onchange = () => { debtMortgages = mo.checked; localStorage.setItem('projector_debt_mortgages', debtMortgages ? '1' : '0'); render(); };
+  const ask = (attr: 'data-edit-apr' | 'data-edit-min', label: string, field: 'apr' | 'min') => main.querySelectorAll<HTMLButtonElement>(`[${attr}]`).forEach((b) => (b.onclick = () => {
+    const [kind, id] = (b.getAttribute(attr) ?? '').split(/:(.*)/s);
+    const v = prompt(label, '');
+    if (v == null) return;
+    const n = v.trim() === '' ? null : Number(v.replace(/[$,% ]/g, ''));
+    if (n != null && !(n >= 0)) { toast('Enter a number.', true); return; }
+    if (kind === 'acct') mutate(`/api/accounts/${encodeURIComponent(id)}`, 'PATCH', field === 'apr' ? { apr_override: n } : { min_override: n }, n == null ? 'Back to the bank’s value.' : 'Saved.');
+    else mutate(`/api/manual/${id}`, 'PATCH', field === 'apr' ? { rate: n } : { min_payment: n }, 'Saved.');
+  }));
+  ask('data-edit-apr', 'Interest rate (APR %), e.g. 24.99. Leave empty to use the bank’s.', 'apr');
+  ask('data-edit-min', 'Monthly minimum payment in $, e.g. 452. Leave empty to use the bank’s.', 'min');
+}
+
 function wireManual(root: HTMLElement) {
   root.querySelectorAll<HTMLButtonElement>('[data-add-manual]').forEach((x) => (x.onclick = () => {
     addManualOpen = addManualOpen === x.dataset.addManual ? '' : (x.dataset.addManual as 'asset' | 'debt');
@@ -784,7 +1000,8 @@ function renderNetWorthChart() {
     el.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((b) => (b.onclick = () => { nwRange = b.dataset.range as typeof nwRange; renderNetWorthChart(); }));
     return;
   }
-  const W = 360, H = 200, padL = 50, padR = 4, padT = 6, padB = 18;
+  // Draw at the container's real width so text stays its normal size wherever the chart sits.
+  const W = Math.max(360, Math.round(el.clientWidth || 360)), H = Math.min(280, Math.max(200, Math.round(W * 0.42))), padL = 50, padR = 4, padT = 6, padB = 18;
   // The scale fits only the lines that are on, so a few thousand dollars of change is visible
   // even when a house puts net worth in the hundreds of thousands.
   const shown = NW_SERIES.filter((s) => nwShow[s.key]);
@@ -848,8 +1065,11 @@ function renderNetWorthChart() {
 }
 
 // ---------- account and item pages (#/account/<id>, #/item/<id>) ----------
-type Route = { kind: 'account'; id: string } | { kind: 'item'; id: number } | { kind: 'holding'; id: string };
+type Tab = 'overview' | 'accounts' | 'spending' | 'debt';
+type Route = { kind: 'account'; id: string } | { kind: 'item'; id: number } | { kind: 'holding'; id: string } | { kind: 'tab'; id: Tab };
 function parseRoute(): Route | null {
+  const t = location.hash.match(/^#\/(accounts|cash-flow|spending|debt)\/?$/);
+  if (t) return { kind: 'tab', id: (t[1] === 'cash-flow' ? 'spending' : t[1]) as Tab };
   const m = location.hash.match(/^#\/(account|item|holding)\/(.+)$/);
   if (!m) return null;
   if (m[1] === 'holding') return { kind: 'holding', id: decodeURIComponent(m[2]) };
@@ -941,6 +1161,7 @@ type LoanModel = {
   escrow: number;          // part of each regular payment that goes to escrow (taxes, insurance)
   paidAvg: number | null;  // your average monthly payment over the last 12 months (escrow included)
   toLoan: number;          // what's used for the estimate: monthly principal + interest (+ extra)
+  required: number;        // the required monthly principal + interest
   basis: string;
   bankEnd: string | null;
 };
@@ -996,7 +1217,7 @@ function loanModel(a: Account): LoanModel | null {
     const base = required;
     toLoan = base; basis = `Based on the ${money(base)} monthly payment${sched ? ' for this loan’s amount, rate and term' : ' from your lender (it may include escrow, which would make this estimate a little optimistic)'}.`;
   } else return null;
-  return { r, sched, escrow, paidAvg, toLoan, basis, bankEnd: l?.maturity_date ?? null };
+  return { r, sched, escrow, paidAvg, toLoan, required: required ?? toLoan, basis, bankEnd: l?.maturity_date ?? null };
 }
 
 const addMonthsTo = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() + Math.round(n)); return d; };

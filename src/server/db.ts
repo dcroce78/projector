@@ -160,7 +160,12 @@ for (const [table, col, type] of [
   ['items', 'institution_meta_at', 'TEXT'],
   ['account_prefs', 'credit_limit', 'REAL'], // your own limit when the bank doesn't share one
   ['account_prefs', 'loan_kind', 'TEXT'],
-  ['account_prefs', 'nickname', 'TEXT'],      // your name for the account (bank's name is kept)     // your loan category (mortgage, auto, ...); NULL = guess
+  ['account_prefs', 'nickname', 'TEXT'],
+  // Debt plan: your interest rate / minimum payment when the lender doesn't share them
+  ['account_prefs', 'apr_override', 'REAL'],
+  ['account_prefs', 'min_override', 'REAL'],
+  ['manual_items', 'rate', 'REAL'],
+  ['manual_items', 'min_payment', 'REAL'],      // your name for the account (bank's name is kept)     // your loan category (mortgage, auto, ...); NULL = guess
   ['manual_items', 'loan_kind', 'TEXT'],
   // Metals and crypto: value = quantity × unit_price (prices entered by you for now; a live feed can fill unit_price later)
   ['manual_items', 'quantity', 'REAL'],
