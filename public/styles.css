@@ -504,3 +504,14 @@ th.sorted .sortarrow { color: var(--navy); }
 .payoff-hero > div { flex: 1 1 220px; background: var(--sheet-2); border-radius: 12px; padding: 14px 16px; }
 .po-big { font-size: 30px; font-weight: 750; letter-spacing: -0.02em; color: var(--navy); margin: 2px 0; }
 .est-label { fill: var(--ink-3); font-size: 11px; font-style: italic; }
+
+/* payoff inside the Details card */
+.payoff { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--rule); }
+.payoff .payoff-hero > div { flex: 1 1 180px; padding: 12px 14px; }
+.payoff .po-big { font-size: 26px; }
+.payoff .scen-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }
+.po-basis { margin: 10px 0 0; }
+.hero-meta .kindsel { font-size: 15px; color: var(--ink-2); }
+.quiet-link { color: var(--ink-3); }
+.quiet-link:hover { color: var(--alert); }
+.kindsel { field-sizing: content; }

@@ -919,15 +919,15 @@ function payoffHtml(a: Account) {
       <div class="t2-v">Done ${monthYear(addMonthsTo(n))}</div>
       <div class="t2-s"><span class="in">${spanText(n0 - n)} sooner</span> · saves ${money(Math.max(0, interest0 - interest), 'USD', false)} interest</div></div>`;
   }).join('');
-  return `<section class="sheet"><div class="sheet-head"><h2>Payoff estimate</h2><span class="muted small">Estimate, not from your lender</span></div>
+  return `<div class="payoff"><div class="sheet-head"><h2>Payoff estimate</h2><span class="muted small">Estimate, not from your lender</span></div>
     <div class="payoff-hero">
       <div><div class="t2-l">Paid off around</div><div class="po-big">${monthYear(addMonthsTo(n0))}</div>
         <div class="muted">${spanText(n0)} left · about ${money(Math.max(0, interest0), 'USD', false)} interest to go</div></div>
       ${bankEnd ? `<div class="po-bank"><div class="t2-l">Lender’s scheduled end</div><div class="t2-v">${monthYear(bankEnd)}</div>
         <div class="muted small">${diffBank > 1 ? `You’re on track to finish ${spanText(diffBank)} early` : diffBank < -1 ? `${spanText(-diffBank)} later than scheduled at this pace` : 'On schedule'}</div></div>` : ''}
     </div>
-    <p class="muted small" style="margin:10px 0 14px">${m.basis}</p>
-    <div class="tiles2 scen-grid">${extras}</div></section>`;
+    <div class="tiles2 scen-grid">${extras}</div>
+    <p class="muted small po-basis">${m.basis}</p></div>`;
 }
 
 // Estimated loan balance from the start date: the standard schedule from the original amount,
@@ -1075,7 +1075,7 @@ function renderDetailPage(r: Route) {
         ${editingName
           ? `<form class="rename-form"><input name="nickname" value="${esc(a.nickname ?? '')}" placeholder="${esc(a.name)}" maxlength="60" aria-label="Account name"><button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-rename>Cancel</button></form>`
           : `<h1>${esc(aName(a))} <span class="muted small hero-mask">${esc(aMask(a))}</span></h1>`}
-        <div class="muted">${esc(item?.institution_name ?? '')} · ${esc(a.type === 'loan' ? LOAN_KIND_LABEL[loanKindOf(a)] : a.subtype ?? a.type)}${editingName ? '' : ` · <button class="textbtn" data-rename>Rename</button>`}</div></div></div>
+        <div class="muted hero-meta">${esc(item?.institution_name ?? '')} · ${a.type === 'loan' ? loanKindSelect('data-loan-acct', a.account_id, loanKindOf(a)) : esc(a.subtype ?? a.type)}${editingName ? '' : ` · <button class="textbtn" data-rename>Rename</button>`}${a.type === 'credit' && a.credit_limit == null ? ' · <button class="textbtn" data-goto-limit>Set credit limit</button>' : ''}${hidden ? '' : ` · <button class="textbtn quiet-link" data-hide="${esc(a.account_id)}">Hide account</button>`}</div></div></div>
       <div class="hero-r"><div class="big num">${money(a.current_balance)}</div><div class="muted small">${debt ? 'owed' : a.type === 'depository' && a.available_balance != null ? `${money(a.available_balance)} available` : 'balance'}</div></div>
     </section>
     <div class="row-2">
@@ -1083,14 +1083,8 @@ function renderDetailPage(r: Route) {
         <div class="nw-ranges" role="group" aria-label="Time range">${(Object.keys(ranges) as (keyof typeof ranges)[]).map((k) => `<button class="rchip${k === acctRange ? ' on' : ''}" data-arange="${k}">${k === 'ALL' ? 'All' : k}</button>`).join('')}</div></div>
         ${lineChartHtml(pts, debt ? '#b42318' : '#0b2545', `${aName(a)} balance`)}
         ${loanHist ? `<p class="muted small nw-note">${dash.liabilities.find((x) => x.account_id === a.account_id)?.origination_date ? 'Dashed: estimated from the loan’s start date, amount, rate and term, ending at today’s real balance.' : 'Dashed: estimated backward from today’s balance using the rate and your payments (your lender doesn’t share the start date).'}</p>` : a.type === 'investment' ? '<p class="muted small nw-note">Investment history isn’t available, so this shows today’s value.</p>' : ''}</section>
-      <section class="sheet"><h2 style="margin-bottom:10px">Details</h2>${factsHtml(a)}
-        <div class="acct-actions">
-          ${a.type === 'loan' ? `<span class="small">Loan type: ${loanKindSelect('data-loan-acct', a.account_id, loanKindOf(a))}</span>` : ''}
-          ${a.type === 'credit' && a.credit_limit == null ? `<button class="btn small ghost" data-goto-limit>Set credit limit</button>` : ''}
-          ${hidden ? '' : `<button class="btn small ghost" data-hide="${esc(a.account_id)}">Hide this account</button>`}
-        </div></section>
+      <section class="sheet">${a.type === 'loan' ? payoffHtml(a) : ''}<h2 style="margin-bottom:10px">Details</h2>${factsHtml(a)}</section>
     </div>
-    ${a.type === 'loan' ? payoffHtml(a) : ''}
     ${myStreams.length ? `<section class="sheet"><h2 style="margin-bottom:10px">Recurring on this account</h2><table><thead><tr><th>Name</th><th>How often</th><th class="r">Amount</th><th class="r">Next</th></tr></thead><tbody>
       ${myStreams.map((st2) => `<tr><td>${esc(st2.label)}</td><td>${howOften(st2.cadence)}</td><td class="r num${st2.amount < 0 ? ' in' : ''}">${st2.amount < 0 ? '+' : ''}${money(Math.abs(st2.amount))}</td><td class="r">${fmtDue(next.get(st2.key)) || '—'}</td></tr>`).join('')}
       </tbody></table></section>` : ''}
