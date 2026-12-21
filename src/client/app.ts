@@ -283,7 +283,10 @@ async function refreshAll() {
     snapshots: (all.snapshots ?? []).filter((x) => visible.has(x.account_id)),
   };
   const dismissed = new Set(recurringCfg.dismissed.map((d) => d.stream_key));
-  detected = detectStreams(dash.transactions);
+  // On a card or loan account, money coming in is a payment toward the debt, not income
+  // (it's already counted as a bill on the account that paid it), so leave it out.
+  const debtIds = new Set(dash.accounts.filter((x) => x.type === 'credit' || x.type === 'loan').map((x) => x.account_id));
+  detected = detectStreams(dash.transactions.filter((t) => !(debtIds.has(t.account_id) && t.amount < 0)));
   streams = [
     ...detected.filter((s) => !dismissed.has(s.key)),
     ...recurringCfg.custom.map((c): Stream => ({
