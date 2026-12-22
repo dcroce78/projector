@@ -410,7 +410,7 @@ function render() {
 
 // Tabs in the top bar. Account, item and holding pages belong to Accounts.
 function renderTabs(active: Tab) {
-  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['transactions', 'Transactions', '#/transactions'], ['investments', 'Investments', '#/investments'], ['spending', 'Cash flow', '#/cash-flow'], ['debt', 'Debt plan', '#/debt']];
+  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['spending', 'Cash flow', '#/cash-flow'], ['investments', 'Investments', '#/investments'], ['transactions', 'Transactions', '#/transactions'], ['debt', 'Debt plan', '#/debt']];
   // Small line icons; on phones the tabs become a bottom bar with icon + short label.
   const icon: Record<Tab, string> = {
     overview: '<path d="M4 11.5 12 5l8 6.5V20h-5v-5h-6v5H4z"/>',
