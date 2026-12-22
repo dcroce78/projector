@@ -830,7 +830,10 @@ function accountsListHtml() {
 
 // ---------- Debt plan ----------
 type Debt = { id: string; kind: 'acct' | 'manual'; name: string; sub: string; balance: number; apr: number | null; aprSrc: string; min: number | null; minSrc: string; isMortgage: boolean };
-let debtExtra = Number(localStorage.getItem('projector_debt_extra') ?? 200) || 0;
+// What-if controls on the Debt plan page. They start at zero on every visit and never touch saved data.
+let debtExtra = 0;
+let debtLump = 0;
+const debtOff = new Set<string>();   // debts left out of the what-if
 
 function debtList(): Debt[] {
   const items = itemById();
@@ -870,7 +873,7 @@ type PlanResult = { months: number; interest: number; order: string[]; payoff: R
 // Month by month: interest accrues, every debt gets its minimum, and everything left over (your extra plus
 // the minimums of debts already paid off) goes to the current target. Avalanche targets the highest rate,
 // snowball the smallest balance. "Minimums only" pays each minimum and never rolls money over.
-function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball' | 'minimums'): PlanResult {
+function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball' | 'minimums', lump = 0): PlanResult {
   const bal = new Map(debts.map((d) => [d.id, d.balance]));
   const budget = debts.reduce((t, d) => t + (d.min ?? 0), 0) + (method === 'minimums' ? 0 : extra);
   const target = [...debts].sort((a, b) => method === 'snowball' ? a.balance - b.balance : (b.apr ?? 0) - (a.apr ?? 0) || a.balance - b.balance);
@@ -881,7 +884,7 @@ function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball'
   while ([...bal.values()].some((v) => v > 0.005) && month < 600) {
     month++;
     for (const d of debts) { const b = bal.get(d.id)!; if (b > 0) { const i = (b * (d.apr ?? 0)) / 1200; bal.set(d.id, b + i); interest += i; } }
-    let avail = budget;
+    let avail = budget + (month === 1 && method !== 'minimums' ? lump : 0);
     for (const d of debts) { const b = bal.get(d.id)!; if (b > 0) { const p = Math.min(d.min ?? 0, b, avail); bal.set(d.id, b - p); avail -= p; } }
     if (method !== 'minimums') for (const d of target) { if (avail <= 0) break; const b = bal.get(d.id)!; if (b > 0) { const p = Math.min(avail, b); bal.set(d.id, b - p); avail -= p; } }
     for (const d of debts) if (bal.get(d.id)! <= 0.005 && payoff[d.id] == null) payoff[d.id] = month;
@@ -893,21 +896,30 @@ function simulate(debts: Debt[], extra: number, method: 'avalanche' | 'snowball'
 }
 
 function debtTabHtml() {
-  const all0 = debtList();
-  const debts = all0;
-  const missing = debts.filter((d) => d.apr == null || d.min == null);
-  const ready = missing.length === 0 && debts.length > 0;
+  return `<section class="sheet" id="debtplan">
+      <div class="sheet-head"><h2>Debt plan</h2><span class="muted small">Estimates from balances, rates and minimum payments</span></div>
+      <div id="plan-body">${planBodyHtml()}</div>
+      ${whatIfHtml()}
+      <p class="muted small" style="margin:10px 0 0">Your extra payment plus the minimum of each debt you pay off rolls into the next target. Card minimums marked “est.” are guesses (1% of the balance plus interest, at least $25); click any rate or payment to set your own.</p>
+    </section>`;
+}
+
+function planBodyHtml() {
+  const debts = debtList();
+  const active = debts.filter((d) => !debtOff.has(d.id));
+  const missing = active.filter((d) => d.apr == null || d.min == null);
+  const ready = missing.length === 0 && active.length > 0;
   const fmtM = (n: number) => monthYear(addMonthsTo(n));
-  const av = ready ? simulate(debts, debtExtra, 'avalanche') : null;
-  const sn = ready ? simulate(debts, debtExtra, 'snowball') : null;
-  const mn = ready ? simulate(debts, 0, 'minimums') : null;
+  const av = ready ? simulate(active, debtExtra, 'avalanche', debtLump) : null;
+  const sn = ready ? simulate(active, debtExtra, 'snowball', debtLump) : null;
+  const mn = ready ? simulate(active, 0, 'minimums') : null;
   const best = av && sn ? (av.interest <= sn.interest ? 'avalanche' : 'snowball') : null;
   const card = (key: 'avalanche' | 'snowball', r: PlanResult, title: string, desc: string) => `<div class="plan-card${best === key ? ' best' : ''}">
       <div class="plan-top"><h3>${title}</h3>${best === key ? '<span class="pill best-pill">Least interest</span>' : ''}</div>
       <div class="muted small">${desc}</div>
       <div class="t2-l" style="margin-top:12px">Debt-free</div><div class="po-big">${r.stuck ? 'Not at this pace' : fmtM(r.months)}</div>
       <div class="muted">${r.stuck ? 'Payments don’t cover the interest; add more per month.' : `${spanText(r.months)} · ${money(r.interest, 'USD', false)} interest`}</div>
-      ${mn && !r.stuck && !mn.stuck ? `<div class="small in" style="margin-top:6px">${spanText(mn.months - r.months)} sooner and ${money(Math.max(0, mn.interest - r.interest), 'USD', false)} less interest than minimums only</div>` : ''}
+      ${mn && !r.stuck && !mn.stuck && mn.months > r.months ? `<div class="small in" style="margin-top:6px">${spanText(mn.months - r.months)} sooner and ${money(Math.max(0, mn.interest - r.interest), 'USD', false)} less interest than minimums only</div>` : ''}
     </div>`;
   const rateCell = (d: Debt) => d.apr != null
     ? `<button class="textbtn num" data-edit-apr="${esc(d.kind)}:${esc(d.id)}" title="Change">${d.apr}%</button>${d.aprSrc === 'yours' ? ' <span class="muted small">(yours)</span>' : ''}`
@@ -915,28 +927,67 @@ function debtTabHtml() {
   const minCell = (d: Debt) => d.min != null
     ? `<button class="textbtn num" data-edit-min="${esc(d.kind)}:${esc(d.id)}" title="Change">${money(d.min)}</button>${d.minSrc === 'estimate' ? ' <span class="muted small">(est.)</span>' : d.minSrc === 'yours' ? ' <span class="muted small">(yours)</span>' : ''}`
     : `<button class="btn small primary" data-edit-min="${esc(d.kind)}:${esc(d.id)}">Set payment</button>`;
-  const pos = (r: PlanResult | null, id: string) => (r ? `<span class="ord">${r.order.indexOf(id) + 1}</span> ${r.payoff[id] ? fmtM(r.payoff[id]) : '—'}` : '—');
-  return `<section class="sheet" id="debtplan">
-      <div class="sheet-head"><h2>Debt plan</h2><span class="muted small">Estimates from balances, rates and minimum payments</span></div>
-      <div class="plan-controls">
-        <label>Extra each month, on top of minimums <span class="money-in">$<input id="debt-extra" type="number" min="0" step="25" value="${debtExtra}"></span></label>
-      </div>
-      ${!debts.length ? '<p class="muted">No debts to plan. Nice.</p>'
+  const pos = (r: PlanResult | null, id: string) => (debtOff.has(id) ? '<span class="muted small">left out</span>' : r ? `<span class="ord">${r.order.indexOf(id) + 1}</span> ${r.payoff[id] ? fmtM(r.payoff[id]) : '—'}` : '—');
+  const rank = (d: Debt) => (debtOff.has(d.id) ? 999 : av?.order.indexOf(d.id) ?? 0);
+  return `${!debts.length ? '<p class="muted">No debts to plan. Nice.</p>'
+        : !active.length ? '<div class="alert"><span>Every debt is left out. Tick at least one in the table to see a plan.</span></div>'
         : !ready ? `<div class="alert"><span>Set the missing interest rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} below to see the plan.</span></div>`
-        : `${debtHeroHtml(debts, best === 'snowball' ? sn! : av!, best ?? 'avalanche')}
+        : `${debtHeroHtml(active, best === 'snowball' ? sn! : av!, best ?? 'avalanche')}
            <div class="plan-cards">${card('avalanche', av!, 'Avalanche', 'Pay the highest interest rate first. Usually saves the most money.')}${card('snowball', sn!, 'Snowball', 'Pay the smallest balance first. Quick wins keep you going.')}</div>
            <div class="row-2 plan-graphs">
              <div><h3 class="pg-title">Total debt over time</h3>${debtLinesHtml(av!, sn!, mn!)}</div>
-             <div><h3 class="pg-title">Payoff timeline <span class="muted small">(${best === 'snowball' ? 'snowball' : 'avalanche'})</span></h3>${timelineHtml(debts, best === 'snowball' ? sn! : av!)}</div>
+             <div><h3 class="pg-title">Payoff timeline <span class="muted small">(${best === 'snowball' ? 'snowball' : 'avalanche'})</span></h3>${timelineHtml(active, best === 'snowball' ? sn! : av!)}</div>
            </div>`}
-      <div class="table-wrap"><table class="debt-table">
-        <thead><tr><th>Debt</th><th class="r">Balance</th><th class="r">Rate</th><th class="r">Monthly minimum</th><th>Avalanche: order, paid off</th><th>Snowball: order, paid off</th></tr></thead>
-        <tbody>${debts.sort((a, b) => (av?.order.indexOf(a.id) ?? 0) - (av?.order.indexOf(b.id) ?? 0)).map((d) => `<tr>
+      ${debts.length ? `<div class="table-wrap"><table class="debt-table">
+        <thead><tr><th class="inc-col" title="Include in the plan">In plan</th><th>Debt</th><th class="r">Balance</th><th class="r">Rate</th><th class="r">Monthly minimum</th><th>Avalanche: order, paid off</th><th>Snowball: order, paid off</th></tr></thead>
+        <tbody>${[...debts].sort((a, b) => rank(a) - rank(b)).map((d) => `<tr class="${debtOff.has(d.id) ? 'off' : ''}">
+          <td class="inc-col"><input type="checkbox" data-debt-on="${esc(d.id)}"${debtOff.has(d.id) ? '' : ' checked'} aria-label="Include ${esc(d.name)} in the plan"></td>
           <td><div>${d.kind === 'acct' ? `<a class="alink" href="#/account/${encodeURIComponent(d.id)}">${esc(d.name)}</a>` : `<a class="alink" href="#/item/${d.id}">${esc(d.name)}</a>`}</div><div class="muted small">${esc(d.sub)}</div></td>
           <td class="r num">${money(d.balance)}</td><td class="r">${rateCell(d)}</td><td class="r">${minCell(d)}</td>
-          <td>${pos(av, d.id)}</td><td>${pos(sn, d.id)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="muted small" style="margin:6px 0 0">Your extra payment plus the minimum of each debt you pay off rolls into the next target. Card minimums marked “est.” are guesses (1% of the balance plus interest, at least $25); click any rate or payment to set your own.</p>
-    </section>`;
+          <td>${pos(av, d.id)}</td><td>${pos(sn, d.id)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+
+// The what-if panel at the bottom: drag the sliders and the whole plan above redraws.
+function whatIfHtml() {
+  if (!debtList().length) return '';
+  const chips = [0, 100, 250, 500, 1000];
+  return `<div class="whatif">
+      <div class="wi-head"><h3>What if…</h3><button class="textbtn small" id="wi-reset">Reset</button></div>
+      <div class="wi-grid">
+        <div class="wi-ctl">
+          <label for="debt-extra">Extra each month, on top of minimums</label>
+          <div class="wi-row"><input type="range" id="debt-extra-r" min="0" max="3000" step="25" value="${Math.min(3000, debtExtra)}">
+            <span class="money-in">$<input id="debt-extra" type="number" min="0" step="25" value="${debtExtra}"></span></div>
+          <div class="wi-chips">${chips.map((c) => `<button class="rchip${c === debtExtra ? ' on' : ''}" data-extra="${c}">${c ? '+' + money(c, 'USD', false) : '$0'}</button>`).join('')}</div>
+        </div>
+        <div class="wi-ctl">
+          <label for="debt-lump">One-time payment now</label>
+          <div class="wi-row"><input type="range" id="debt-lump-r" min="0" max="25000" step="250" value="${Math.min(25000, debtLump)}">
+            <span class="money-in">$<input id="debt-lump" type="number" min="0" step="250" value="${debtLump}"></span></div>
+          <div class="muted small">A bonus, tax refund or savings, put toward the focus debt this month.</div>
+        </div>
+        <div class="wi-result" id="wi-result">${whatIfResultHtml()}</div>
+      </div>
+      <div class="muted small" style="margin-top:8px">Untick debts in the table to see the plan without them. Nothing here is saved.</div>
+    </div>`;
+}
+
+function whatIfResultHtml() {
+  const active = debtList().filter((d) => !debtOff.has(d.id));
+  if (!active.length || active.some((d) => d.apr == null || d.min == null)) return '';
+  const best = (extra: number, lump: number) => {
+    const a = simulate(active, extra, 'avalanche', lump), b = simulate(active, extra, 'snowball', lump);
+    return a.interest <= b.interest ? a : b;
+  };
+  const base = best(0, 0), now = best(debtExtra, debtLump);
+  if (now.stuck) return `<div class="t2-l">Debt-free</div><div class="wi-big">Not at this pace</div>`;
+  const sooner = base.stuck ? null : base.months - now.months;
+  const saved = base.stuck ? null : base.interest - now.interest;
+  return `<div class="t2-l">Debt-free</div><div class="wi-big">${monthYear(addMonthsTo(now.months))}</div>
+    ${debtExtra || debtLump
+      ? `<div class="wi-delta in">${sooner == null ? 'Possible now (not with $0 extra)' : `${sooner > 0 ? spanText(sooner) + ' sooner' : 'Same month'} · ${money(Math.max(0, saved ?? 0), 'USD', false)} less interest`}</div>
+         <div class="muted small">compared with paying no extra</div>`
+      : `<div class="muted small">${money(now.interest, 'USD', false)} interest along the way. Move a slider to compare.</div>`}`;
 }
 
 // Overview card: the debt plan in one glance.
@@ -1024,8 +1075,44 @@ function timelineHtml(debts: Debt[], r: PlanResult) {
 }
 
 function wireDebtPlan(main: HTMLElement) {
-  const ex = main.querySelector<HTMLInputElement>('#debt-extra');
-  if (ex) ex.onchange = () => { debtExtra = Math.max(0, Number(ex.value) || 0); localStorage.setItem('projector_debt_extra', String(debtExtra)); render(); };
+  // Redraw only the plan and the result so the sliders keep focus while dragging.
+  let raf = 0;
+  const redraw = () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      const body = main.querySelector<HTMLElement>('#plan-body'), res = main.querySelector<HTMLElement>('#wi-result');
+      if (body) body.innerHTML = planBodyHtml();
+      if (res) res.innerHTML = whatIfResultHtml();
+      main.querySelectorAll<HTMLButtonElement>('[data-extra]').forEach((b) => b.classList.toggle('on', Number(b.dataset.extra) === debtExtra));
+      wireDebtRows(main);
+    });
+  };
+  const pair = (rangeId: string, numId: string, set: (n: number) => void) => {
+    const r = main.querySelector<HTMLInputElement>(rangeId), n = main.querySelector<HTMLInputElement>(numId);
+    if (!r || !n) return;
+    r.oninput = () => { n.value = r.value; set(Number(r.value)); redraw(); };
+    n.oninput = () => { const v = Math.max(0, Number(n.value) || 0); r.value = String(v); set(v); redraw(); };
+  };
+  pair('#debt-extra-r', '#debt-extra', (v) => (debtExtra = v));
+  pair('#debt-lump-r', '#debt-lump', (v) => (debtLump = v));
+  main.querySelectorAll<HTMLButtonElement>('[data-extra]').forEach((b) => (b.onclick = () => {
+    debtExtra = Number(b.dataset.extra);
+    main.querySelector<HTMLInputElement>('#debt-extra')!.value = main.querySelector<HTMLInputElement>('#debt-extra-r')!.value = String(debtExtra);
+    redraw();
+  }));
+  const reset = main.querySelector<HTMLButtonElement>('#wi-reset');
+  if (reset) reset.onclick = () => { debtExtra = 0; debtLump = 0; debtOff.clear(); render(); };
+  wireDebtRows(main, redraw);
+}
+
+let debtRedraw: () => void = () => {};
+function wireDebtRows(main: HTMLElement, redraw?: () => void) {
+  if (redraw) debtRedraw = redraw;
+  main.querySelectorAll<HTMLInputElement>('[data-debt-on]').forEach((c) => (c.onchange = () => {
+    const id = c.dataset.debtOn!;
+    if (c.checked) debtOff.delete(id); else debtOff.add(id);
+    debtRedraw();
+  }));
   const ask = (attr: 'data-edit-apr' | 'data-edit-min', label: string, field: 'apr' | 'min') => main.querySelectorAll<HTMLButtonElement>(`[${attr}]`).forEach((b) => (b.onclick = () => {
     const [kind, id] = (b.getAttribute(attr) ?? '').split(/:(.*)/s);
     const v = prompt(label, '');

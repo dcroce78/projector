@@ -743,3 +743,20 @@ th.sorted .sortarrow { color: var(--navy); }
 .inv-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .inv-tiles .tile2:first-child { grid-column: 1 / -1; }
 .inv-pie .donut-wrap { gap: 20px; }
+
+/* debt plan: what-if panel at the bottom */
+.whatif { margin-top: 16px; border: 1px solid var(--rule); border-radius: 14px; padding: 16px 18px; background: var(--sheet-2); }
+.wi-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+.wi-head h3 { font-size: 16px; margin: 0; }
+.wi-grid { display: grid; grid-template-columns: 1fr 1fr minmax(200px, .8fr); gap: 22px; align-items: start; }
+@media (max-width: 900px) { .wi-grid { grid-template-columns: 1fr; } }
+.wi-ctl > label { display: block; font-size: 13.5px; font-weight: 600; margin-bottom: 6px; }
+.wi-row { display: flex; gap: 10px; align-items: center; }
+.wi-row input[type=range] { flex: 1; min-width: 0; accent-color: var(--navy); }
+.wi-row .money-in input { width: 92px; }
+.wi-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.wi-result { background: var(--sheet); border-radius: 12px; padding: 12px 14px; border: 1px solid var(--rule); min-height: 84px; }
+.wi-big { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+.wi-delta { font-weight: 700; margin-top: 4px; }
+.debt-table .inc-col { width: 1%; text-align: center; white-space: nowrap; }
+.debt-table tr.off td:not(.inc-col) { opacity: .45; }
