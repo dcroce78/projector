@@ -1962,7 +1962,8 @@ function lenderTerms(ref: string, yoursYears?: number, yoursStart?: number, your
     const r = rate / 1200, N = y * 12, pmt = amortPayment(P0, r, N), k = monthsBetween(startFor(y), todayIso());
     return Math.abs((r ? P0 * Math.pow(1 + r, k) - (pmt * (Math.pow(1 + r, k) - 1)) / r : P0 - pmt * k) - bal);
   };
-  const choices = (yoursYears ? [yoursYears] : [30, 25, 20, 15, 10]).filter((y) => startFor(y) < todayIso());
+  const lenderYears = Number(String(l.loan_term ?? '').match(/\d+/)?.[0]) || 0;
+  const choices = (yoursYears ? [yoursYears] : lenderYears ? [lenderYears] : [30, 25, 20, 15, 10]).filter((y) => startFor(y) < todayIso());
   if (!choices.length) return null;
   const years = choices.reduce((b, y) => (fit(y) < fit(b) ? y : b));
   return { start: P0, rate: rate as number, years, date: startFor(years), dateGuessed: true };
@@ -2009,6 +2010,12 @@ function ownedModuleHtml(m: Manual) {
   // No loan linked (and no starting mortgage typed in) = paid off or bought outright.
   const noLoan = !loans.length && !(m.details ?? {}).loan_start;
   const sched = noLoan ? null : mortgageSchedule(d);
+  // The lender's own numbers and your real payments, when the main loan is a connected account.
+  const acct = loan && d.primary?.startsWith('a:') ? dash.accounts.find((x) => x.account_id === d.primary!.slice(2)) : undefined;
+  const liab = acct ? dash.liabilities.find((x) => x.account_id === acct.account_id) : undefined;
+  const model = acct ? loanModel(acct) : null;
+  const realPay = model?.paidAvg ? model.paidAvg - model.escrow : null;
+  const pace = sched ? (realPay && realPay > sched.pmt ? realPay : sched.pmt) : 0;
   // Everything owed on it: every linked loan, or the schedule's estimate when none is linked.
   const bal = noLoan ? 0 : loans.length ? loans.reduce((t, x) => t + x.bal, 0) : sched?.balNow ?? null;
 
@@ -2025,13 +2032,16 @@ function ownedModuleHtml(m: Manual) {
     purchase.push([ch >= 0 ? 'Gained in value' : 'Lost in value', signed(ch), `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%${perYr != null ? `, ${perYr >= 0 ? '+' : '−'}${Math.abs(perYr).toFixed(1)}% a year` : ''}`, ch >= 0 ? 'in' : 'down']);
   }
   if (sched) {
-    mortgage.push(['Monthly principal and interest', money(sched.pmt), `${d.loan_rate}% for ${d.loan_years ?? 30} years`]);
+    const full = liab ? liab.next_monthly_payment ?? liab.next_payment_amount : null;
+    mortgage.push(['Monthly principal and interest', money(sched.pmt), `${d.loan_rate}% for ${d.loan_years ?? 30} years${full && full > sched.pmt * 1.02 ? `; your bill is ${money(full)} with escrow (taxes and insurance)` : ''}`]);
     if (loan) mortgage.push(['Principal paid so far', money(Math.max(0, sched.L0 - loan.bal), 'USD', false), `${Math.round((Math.max(0, sched.L0 - loan.bal) / sched.L0) * 100)}% of ${money(sched.L0, 'USD', false)}`, 'in']);
     mortgage.push(['Interest paid so far', money(sched.interestSoFar, 'USD', false), 'Estimated']);
+    if (liab?.ytd_interest_paid != null) mortgage.push(['Interest paid this year', money(liab.ytd_interest_paid, 'USD', false), 'From your lender']);
+    if (model && pace > sched.pmt * 1.02) mortgage.push(['You pay toward the loan', money(pace), `${money(pace - sched.pmt)} a month over the required principal and interest, from your payment history`, 'in']);
     if (loan) {
-      const n = monthsToPayoff(loan.bal, sched.r, sched.pmt);
+      const n = monthsToPayoff(loan.bal, sched.r, pace);
       const ahead = sched.balNow - loan.bal;
-      if (isFinite(n)) mortgage.push(['Paid off around', monthYear(addMonthsTo(n)), `${Math.abs(ahead) > 500 ? `${money(Math.abs(ahead), 'USD', false)} ${ahead > 0 ? 'ahead of' : 'behind'} schedule; ` : ''}schedule says ${monthYear(sched.end)}`]);
+      if (isFinite(n)) mortgage.push(['Paid off around', monthYear(addMonthsTo(n)), `${model ? 'At what you really pay. ' : ''}${Math.abs(ahead) > 500 ? `${money(Math.abs(ahead), 'USD', false)} ${ahead > 0 ? 'ahead of' : 'behind'} schedule; ` : ''}schedule says ${monthYear(sched.end)}`]);
     } else mortgage.push(['Paid off', monthYear(sched.end), 'By the schedule']);
   }
   const group = (h: string, rows: Row[]) => rows.length ? `<div class="kv-group"><h3>${h}</h3>${rows.map(([l, v, sub, cls]) => `<div class="kv"><span class="kv-l">${l}${sub ? `<span class="kv-s">${sub}</span>` : ''}</span><span class="kv-v num ${cls ?? ''}">${v}</span></div>`).join('')}</div>` : '';
@@ -2056,7 +2066,7 @@ function ownedModuleHtml(m: Manual) {
     const you = Array.from({ length: Math.floor(sched.k) + 1 }, (_, k) => ({ t: at(k), v: Math.max(0, sched.balAt(k) + gap * (k / sched.k)) }));
     you.push({ t: Date.now(), v: now });
     const ahead: { t: number; v: number }[] = [{ t: Date.now(), v: now }];
-    for (let b = now, k = 1; b > 0 && k <= 600; k++) { b = Math.max(0, b * (1 + sched.r) - sched.pmt); const d0 = new Date(); d0.setMonth(d0.getMonth() + k); ahead.push({ t: d0.getTime(), v: b }); }
+    for (let b = now, k = 1; b > 0 && k <= 600; k++) { b = Math.max(0, b * (1 + sched.r) - pace); const d0 = new Date(); d0.setMonth(d0.getMonth() + k); ahead.push({ t: d0.getTime(), v: b }); }
     planSeries = [
       { label: 'Plan when the loan started', pts: plan, color: themeColor('--ink-3', '#8a93a3'), dash: '6 5', width: 2 },
       { label: 'You (estimated before today)', pts: you, color: themeColor('--own', '#008a17') },
