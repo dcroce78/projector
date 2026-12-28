@@ -28,6 +28,7 @@ One line per feature. Keep this list working; add to it when you add something (
   - Link loans to a home or vehicle from either page, any number per property (a loan belongs to one property; picking one that's elsewhere asks before moving it). No loan linked counts as paid off. Both pages show each loan, the total owed, equity, combined loan-to-value, and principal and interest paid so far. A connected loan's own terms fill in whatever you left blank
   - Home and vehicle pages list their loans in one place (balance, Unlink, total, then Add a loan); vehicles show mileage at the top; everything about a thing you own is edited at the top of its page (value, rename, delete, loan type); blank mortgage boxes use the lender's numbers
   - Home and vehicle summary: equity headline with a yours/owed bar, then Purchase (price, down payment you can type or price minus the mortgage, gain) and Mortgage (payment, principal and interest paid, payoff and schedule) as simple rows
+  - Mortgage paid-down chart on a home (from the loan's start to today's real balance); green link badges on the Overview mark loans and the homes or vehicles they're linked to
   - Vehicle and other things you own: purchase price and date (and a linked loan for vehicles) giving the gain or loss and equity
 
 ## Cash flow

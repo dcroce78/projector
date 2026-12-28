@@ -689,7 +689,7 @@ function accountRow(a: Account, hidden: boolean) {
     : a.type === 'credit' ? '' : a.type === 'loan' ? `${LOAN_KIND_LABEL[loanKindOf(a)]}, ${itemById().get(a.item_id)?.institution_name ?? ''}` : (a.subtype ?? '');
   const line2 = [why, extra].filter(Boolean).join(' · ');
   return `<div class="acct${hidden ? ' is-hidden' : ''}"${line2 ? ` title="${esc(line2)}"` : ''}>
-    ${a.type === 'loan' ? `<span class="micon" title="${LOAN_KIND_LABEL[loanKindOf(a)]}">${LOAN_ICONS[loanKindOf(a)]}</span>` : badge(itemById().get(a.item_id))}
+    ${a.type === 'loan' ? `<span class="micon" title="${LOAN_KIND_LABEL[loanKindOf(a)]}">${LOAN_ICONS[loanKindOf(a)]}${linkMark(`a:${a.account_id}`)}</span>` : badge(itemById().get(a.item_id))}
     <div class="acct-main"><div class="l1" title="${esc(aName(a))}"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</div>
       ${line2 ? `<div class="l2 muted small">${line2}</div>` : ''}</div>
     <div class="num acct-bal">${money(a.current_balance, a.currency ?? 'USD')}</div>
@@ -768,7 +768,7 @@ function manualRow(m: Manual) {
   }
   const sub = isPriced(m) ? `${amountText(m)} × ${priceText(m)} · ${ago(m.updated_at)}` : `${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}`;
   return `<div class="acct" title="${esc(sub)}">
-    <span class="micon">${m.kind === 'loan' ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
+    <span class="micon">${m.kind === 'loan' ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}${m.kind === 'loan' ? linkMark(`m:${m.id}`) : linkMark(null, m)}</span>
     <div class="acct-main"><div class="l1" title="${esc(mName(m))}"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div><div class="l2 muted small">${isPriced(m) ? `${amountText(m)} × ${priceText(m)} · ${ago(m.updated_at)}` : `${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}`}</div></div>
     <div class="num acct-bal">${money(m.value, 'USD', false)}</div>
     <button class="btn small ghost acct-hide" data-edit-manual="${m.id}" aria-label="Update ${esc(mName(m))}">Update</button>
@@ -1977,7 +1977,22 @@ function ownedModuleHtml(m: Manual) {
   // Equity over time: value drawn as a straight line from what you paid, the loan by its schedule
   // (bent to land on the linked loan's real balance). Estimated, so dashed.
   let chart = '';
-  if (P && d.purchase_date && (sched || noLoan || !loans.length) && loans.length <= 1 && yrs && yrs > 0.1) {
+  if (sched && sched.k > 1) {
+    // Mortgage paid down: the schedule from the loan's start, bent to land on today's real balance.
+    const gap = loan ? loan.bal - sched.balNow : 0;
+    const pts: ChartPt[] = [];
+    for (let k = 0; k < sched.k; k += 1) {
+      const dt = new Date(sched.t0); dt.setMonth(dt.getMonth() + k);
+      pts.push({ date: iso(dt), v: Math.max(0, sched.balAt(k) + gap * (k / sched.k)), est: true });
+    }
+    const now = loan ? loan.bal : sched.balNow;
+    pts.push({ date: todayIso(), v: now });
+    ownedPts = thin(pts);
+    chart = `<div class="owned-chart"><h3>${home ? 'Mortgage' : 'Loan'} paid down since ${monthYear(new Date(sched.t0))}</h3>
+      <p class="muted small" style="margin:0 0 4px">From ${money(sched.L0, 'USD', false)} to ${money(now, 'USD', false)}: ${money(Math.max(0, sched.L0 - now), 'USD', false)} paid off.</p>
+      ${lineChartHtml(ownedPts, '#b42318', 'Loan balance')}
+      <p class="muted small nw-note">Estimated from the loan’s amount, rate and term${loan ? ', ending at today’s real balance' : ''}.</p></div>`;
+  } else if (P && d.purchase_date && (noLoan || !loans.length) && yrs && yrs > 0.1) {
     const kNow = yrs * 12;
     const gap = sched && loan ? loan.bal - sched.balNow : 0;
     const pts: ChartPt[] = [];
@@ -2001,6 +2016,17 @@ function ownedModuleHtml(m: Manual) {
     ${needDate ? '<p class="card-tip">Add when you bought it (Edit) to see the mortgage schedule, interest paid and payoff date.</p>' : ''}
     <div class="owned-grid${left && right ? '' : ' solo'}">${left ? `<div>${left}</div>` : ''}${right ? `<div>${right}</div>` : ''}</div>
     ${home || car ? loansBlockHtml(m, links) : ''}</section>`;
+}
+
+// A small link mark on the Overview: on a loan, the home or car it's on; on a home or car, its loans.
+const LINK_ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>';
+function linkMark(ref: string | null, m?: Manual) {
+  if (m && (m.kind === 'home' || m.kind === 'car')) {
+    const names = linksOf(m).map((x) => linkedLoan(x)?.name).filter(Boolean);
+    return names.length ? `<span class="link-badge" title="Loans on it: ${esc(names.join(', '))}">${LINK_ICON}</span>` : '';
+  }
+  const o = ref ? ownerOf(ref) : null;
+  return o ? `<span class="link-badge" title="Linked to ${esc(mName(o))}">${LINK_ICON}</span>` : '';
 }
 
 // ---------- linking loans to what they paid for (stored on the home or car as loan_links) ----------
@@ -2332,7 +2358,7 @@ function loansHtml() {
       const k = loanKindOf(a);
       const inst = items.get(a.item_id)?.institution_name;
       const bits = [rate != null ? `<strong class="num">${rate}%</strong>` : '', pay != null ? `${money(pay)}/mo` : '', l?.next_payment_due_date ? `due ${fmtDue(l.next_payment_due_date)}` : ''].filter(Boolean);
-      return { bal: a.current_balance ?? 0, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span>
+      return { bal: a.current_balance ?? 0, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}${linkMark(`a:${a.account_id}`)}</span>
         <div class="acct-main"><div class="l1"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</div>
           <div class="l2 muted small">${loanKindSelect('data-loan-acct', a.account_id, k)}${inst ? ` · ${esc(inst)}` : ''}</div>
           ${bits.length ? `<div class="l2 muted small">${bits.join(' · ')}</div>` : ''}</div>
@@ -2340,7 +2366,7 @@ function loansHtml() {
     }),
     ...manual.map((m) => {
       const k = manualLoanKind(m);
-      return { bal: m.value, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}</span><div class="acct-main"><div class="l1"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div>
+      return { bal: m.value, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}${linkMark(`m:${m.id}`)}</span><div class="acct-main"><div class="l1"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div>
         <div class="l2 muted small">${loanKindSelect('data-loan-manual', m.id, k)} · entered by you</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>` };
     }),
   ].sort((x, y) => y.bal - x.bal).map((r) => r.html);
