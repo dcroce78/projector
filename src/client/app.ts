@@ -599,6 +599,7 @@ function wireAll(main: HTMLElement) {
   if (document.getElementById('holdings')) renderHoldings();
   const ia = document.getElementById('inv-alts') as HTMLInputElement | null;
   if (ia) ia.onchange = () => { includeAlts = ia.checked; localStorage.setItem('projector_inv_alts', ia.checked ? '1' : '0'); render(); };
+  main.querySelectorAll<HTMLElement>('.own-seg').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, esc(el.dataset.tip ?? ''))); el.addEventListener('mouseleave', hideTip); });
   main.querySelectorAll<SVGPathElement>('.slice').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, el.dataset.tip ?? '')); el.addEventListener('mouseleave', hideTip); });
   if (document.getElementById('txns') && !parseRoute()?.kind.match(/account/)) renderTxns();
   if (document.getElementById('debtplan')) wireDebtPlan(main);
@@ -817,6 +818,52 @@ function overviewHtml() {
       </div>
       ${columnHtml('Assets', ASSET_GROUPS, visible, hidden)}
       ${columnHtml('Debts', DEBT_GROUPS, visible, hidden)}
+    </div>
+    ${ownMixHtml()}`;
+}
+
+// "What you own": every asset by kind in one stacked bar. Brokerage accounts are split by their
+// holdings with the same rules as the Invest tab, so a bond ETF is Bonds here too.
+type OwnKind = AssetClass | 'realestate' | 'vehicles' | 'collectibles';
+const OWN_ORDER: OwnKind[] = ['stocks', 'bonds', 'cash', 'crypto', 'metals', 'realestate', 'vehicles', 'collectibles', 'other'];
+const OWN_LABEL: Record<OwnKind, string> = { ...ASSET_CLASS_LABEL, stocks: 'Stocks & funds', realestate: 'Real estate', vehicles: 'Vehicles', collectibles: 'Collectibles' };
+// Fixed per kind, in validated slot order so neighbours in the bar stay distinguishable.
+const OWN_COLOR: Record<OwnKind, string> = { ...ASSET_CLASS_COLOR, realestate: '#008a17', vehicles: '#6a4ce2', collectibles: '#ec4647' };
+function ownMixHtml() {
+  const sums = new Map<OwnKind, number>();
+  const add = (k: OwnKind, v: number) => { if (v) sums.set(k, (sums.get(k) ?? 0) + v); };
+  for (const a of dash.accounts) {
+    const bal = a.current_balance ?? 0;
+    if (a.type === 'depository') add('cash', bal);
+    else if (a.type === 'investment') {
+      const hs = dash.holdings.filter((h) => h.account_id === a.account_id);
+      let seen = 0;
+      for (const h of hs) { add(classOf(h), h.value ?? 0); seen += h.value ?? 0; }
+      // Whatever the holdings don't explain (no holdings data, rounding): crypto exchanges count as crypto.
+      if (Math.abs(bal - seen) >= 0.5) add(/crypto/i.test(a.subtype ?? '') ? 'crypto' : hs.length ? 'cash' : 'stocks', bal - seen);
+    } else if (a.type !== 'credit' && a.type !== 'loan') add('other', bal);
+  }
+  for (const m of dash.manual) {
+    const k: OwnKind | null = m.kind === 'home' ? 'realestate' : m.kind === 'car' ? 'vehicles' : m.kind === 'collectible' ? 'collectibles'
+      : m.kind === 'crypto' ? 'crypto' : m.kind === 'metal' ? 'metals' : m.kind === 'other' ? 'other' : null;
+    if (k) add(k, m.value);
+  }
+  const parts = OWN_ORDER.filter((k) => (sums.get(k) ?? 0) >= 0.5).map((k) => [k, sums.get(k)!] as [OwnKind, number]);
+  const total = parts.reduce((t, p) => t + p[1], 0);
+  if (!total || parts.length < 2) return '';
+  // Home equity: real estate minus mortgages and home equity lines.
+  const re = sums.get('realestate') ?? 0;
+  const mortgages = dash.accounts.filter((a) => a.type === 'loan' && ['mortgage', 'heloc'].includes(loanKindOf(a))).reduce((t, a) => t + Math.max(0, a.current_balance ?? 0), 0)
+    + dash.manual.filter((m) => m.kind === 'loan' && ['mortgage', 'heloc'].includes(manualLoanKind(m))).reduce((t, m) => t + m.value, 0);
+  const equity = re > 0.5 && mortgages > 0.5 ? Math.max(0, re - mortgages) : null;
+  const pct = (v: number) => { const p = (v / total) * 100; return p < 1 ? '<1%' : `${Math.round(p)}%`; };
+  const tipOf = (k: OwnKind, v: number) => `${OWN_LABEL[k]}: ${money(v, 'USD', false)} (${pct(v)})${k === 'realestate' && equity != null ? `, ${money(equity, 'USD', false)} equity after mortgages` : ''}`;
+  return `<div class="own-mix">
+      <div class="own-head"><h3>What you own</h3><span class="num">${money(total, 'USD', false)}</span></div>
+      <div class="own-bar" role="img" aria-label="${esc(`What you own by kind: ${parts.map(([k, v]) => `${OWN_LABEL[k]} ${pct(v)}`).join(', ')}`)}">
+        ${parts.map(([k, v]) => `<span class="own-seg" style="flex-grow:${v.toFixed(2)};background:${OWN_COLOR[k]}" data-tip="${esc(tipOf(k, v))}"></span>`).join('')}
+      </div>
+      <div class="own-legend">${parts.map(([k, v]) => `<span class="own-key"><i style="background:${OWN_COLOR[k]}"></i>${OWN_LABEL[k]} <span class="num">${compact(v)}</span> <span class="muted">${esc(pct(v))}</span>${k === 'realestate' && equity != null ? ` <span class="muted small">(${compact(equity)} equity)</span>` : ''}</span>`).join('')}</div>
     </div>`;
 }
 

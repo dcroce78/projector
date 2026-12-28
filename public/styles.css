@@ -848,3 +848,18 @@ th.sorted .sortarrow { color: var(--navy); }
 .d-note { display: block; font-size: 11.5px; color: var(--ink-3); }
 .inv-alts { display: flex; gap: 7px; align-items: center; margin-top: 10px; color: var(--ink-2); cursor: pointer; }
 td.nowrap { white-space: nowrap; }
+
+/* Overview: "What you own" mix bar under the three columns */
+.own-mix { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.own-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.own-head h3 { font-size: 15px; }
+.own-head .num { font-weight: 700; }
+.own-bar { display: flex; gap: 2px; height: 16px; }
+.own-seg { flex-basis: 0; min-width: 3px; height: 100%; }
+.own-seg:first-child { border-radius: 4px 0 0 4px; }
+.own-seg:last-child { border-radius: 0 4px 4px 0; }
+.own-seg:hover { opacity: .85; }
+.own-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 13px; }
+.own-key { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.own-key i { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
+.own-key .num { font-weight: 700; }
