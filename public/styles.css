@@ -930,3 +930,6 @@ td.nowrap { white-space: nowrap; }
   .owned-grid:not(.solo) .owned-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .owned-grid .owned-chart { margin-top: 0; }
 }
+.link-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--sheet-2); font-size: 14px; }
+.link-ask select { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); max-width: 100%; min-width: 0; }
+section > .link-ask:last-child { margin-bottom: 0; }

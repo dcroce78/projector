@@ -311,7 +311,7 @@ const DETAIL_KEYS: Record<string, (v: any) => boolean> = {
   loan_start: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10,
   loan_rate: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 100,
   loan_years: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 50,
-  loan_link: (v) => typeof v === 'string' && v.length <= 120 && /^(a|m):/.test(v),
+  loan_link: (v) => typeof v === 'string' && v.length <= 120 && (v === 'none' || /^(a|m):/.test(v)), // 'none' = no loan (paid off)
 };
 function detailsMerge(curJson: string | null, patch: any): string | { error: string } {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { error: 'Bad details' };
