@@ -377,9 +377,10 @@ function render() {
   document.title = st.appName;
   $('#app-name').textContent = st.appName;
   const b = $('#env-badge');
-  b.hidden = false;
-  b.textContent = st.env === 'sandbox' ? 'Sandbox: test data' : 'Live';
-  b.className = `badge${st.env === 'production' ? ' live' : ''}`;
+  // Only flag test data; real bank data needs no badge.
+  b.hidden = st.env !== 'sandbox';
+  b.textContent = 'Sandbox: test data';
+  b.className = 'badge';
   $('#add-bank-btn').hidden = false;
   $('#bank-menu').innerHTML = st.items.length ? bankMenuHtml() : '';
 
@@ -410,7 +411,7 @@ function render() {
 
 // Tabs in the top bar. Account, item and holding pages belong to Accounts.
 function renderTabs(active: Tab) {
-  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['spending', 'Cash flow', '#/cash-flow'], ['investments', 'Investments', '#/investments'], ['transactions', 'Transactions', '#/transactions'], ['debt', 'Debt plan', '#/debt']];
+  const tabs: [Tab, string, string][] = [['overview', 'Overview', '#/'], ['spending', 'Cash flow', '#/cash-flow'], ['investments', 'Invest', '#/investments'], ['transactions', 'Activity', '#/transactions'], ['debt', 'Debt', '#/debt']];
   // Small line icons; on phones the tabs become a bottom bar with icon + short label.
   const icon: Record<Tab, string> = {
     overview: '<path d="M4 11.5 12 5l8 6.5V20h-5v-5h-6v5H4z"/>',
@@ -723,7 +724,7 @@ function columnHtml(title: string, groups: [string, string][], visible: Account[
     </form>` : '';
   return `<div class="ov-col"><div class="ov-head"><span>${title}</span>
       <button class="textbtn add-mini" data-add-manual="${col}" aria-label="${isDebt ? 'Add a debt, like a loan or mortgage' : 'Add an asset, like a house or car'}">+ ${isDebt ? 'Add debt' : 'Add asset'}</button>
-      <span class="num">${money(total, 'USD', false)}</span></div>
+      <span class="num ov-total">${money(total, 'USD', false)}</span></div>
     ${form}
     ${body || '<p class="muted small">None connected.</p>'}</div>`;
 }

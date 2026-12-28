@@ -760,3 +760,20 @@ th.sorted .sortarrow { color: var(--navy); }
 .wi-delta { font-weight: 700; margin-top: 4px; }
 .debt-table .inc-col { width: 1%; text-align: center; white-space: nowrap; }
 .debt-table tr.off td:not(.inc-col) { opacity: .45; }
+
+/* overview columns: totals outrank the accounts under them */
+.ov-head span:first-child { font-size: 17px; }
+.ov-head .ov-total { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.acct-group { margin-top: 12px; }
+.acct-group h4 { font-size: 15px; font-weight: 700; color: var(--ink); margin: 10px 0 2px; }
+.acct-group h4 .num { font-size: 16px; font-weight: 800; }
+.acct .l1 { font-size: 13.5px; }
+.acct-bal { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+
+/* top bar: logo only, short tab names */
+.brand .wordmark[hidden] { display: none; }
+.ov-head .add-mini { white-space: nowrap; }
+@media (max-width: 1500px) and (min-width: 641px) { .ov-head .ov-total { font-size: 21px; } }
+/* net worth number scales with its column so it never runs into Assets */
+.ov-net { container-type: inline-size; }
+.ov-net .big { font-size: clamp(28px, 15.5cqi, 48px); }
