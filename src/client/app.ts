@@ -474,7 +474,7 @@ function donutHtml(parts: [string, number, string][], total: number) {
 
 // Investments tab: summary, a breakdown by account, then every holding.
 function investmentsTabHtml() {
-  if (!hasHoldings()) return `<section class="sheet"><h2>Investments</h2><p class="muted">No investment holdings yet. Connect a brokerage or retirement account with <strong>+ Add connection</strong>.</p></section>`;
+  if (!hasHoldings()) return `<section class="sheet"><h2>Investments</h2><p class="muted">No investment holdings yet. Connect a brokerage or retirement account with <strong>+ Connect</strong>.</p></section>`;
   const hs = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005);
   const total = hs.reduce((t, h) => t + (h.value ?? 0), 0);
   const withCost = hs.filter((h) => h.cost_basis != null);
@@ -1714,22 +1714,25 @@ function creditUsageHtml() {
     const bal = Math.max(0, a.current_balance ?? 0);
     const p = lim ? Math.round((bal / lim) * 100) : null;
     const editing = editingLimit === a.account_id;
+    // Three quiet lines: name and balance of limit; the bar with its %; then terms and what's left.
+    const terms = [...cardTerms(a),
+      lim ? `${money(Math.max(0, lim - bal), 'USD', false)} left` : 'No limit from bank',
+      a.credit_limit == null && !editing ? `<button class="textbtn" data-edit-limit="${esc(a.account_id)}">${a.limit_override ? 'edit limit' : 'set limit'}</button>` : ''].filter(Boolean);
     return `<div class="urow">
       <div class="urow-top">${badge(items.get(a.item_id))}<span class="urow-title"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</span>
-        ${p != null ? `<span class="urow-pct num">${p}% <span class="u-word u-${usageLevel(p)}">${usageWord[usageLevel(p)]}</span></span>` : ''}</div>
-      ${p != null ? bar(p) : ''}
-      <div class="urow-sub muted small"><span class="num">${money(bal, 'USD', false)} of ${lim ? money(lim, 'USD', false) : '?'}</span>
-        <span>${lim ? `${money(Math.max(0, lim - bal), 'USD', false)} available` : 'No limit from bank'}${a.credit_limit == null && !editing ? ` <button class="textbtn" data-edit-limit="${esc(a.account_id)}">${a.limit_override ? 'edit limit' : 'set limit'}</button>` : ''}</span></div>
-      ${cardTermsHtml(a)}
+        <span class="urow-amt num">${money(bal, 'USD', false)}<span class="muted"> / ${lim ? money(lim, 'USD', false) : '?'}</span></span></div>
+      ${p != null ? `<div class="urow-barline">${bar(p)}<span class="urow-pct num u-${usageLevel(p)}">${p}%${usageLevel(p) !== 'low' ? ` <span class="u-word">${usageWord[usageLevel(p)]}</span>` : ''}</span></div>` : ''}
+      <div class="urow-terms">${terms.map((t) => `<span>${t}</span>`).join('<span class="sep">·</span>')}</div>
       ${editing
         ? `<form class="limit-form" data-acct="${esc(a.account_id)}"><input type="number" name="limit" min="1" step="1" placeholder="Credit limit" aria-label="Credit limit for ${esc(aName(a))}" value="${a.limit_override ?? ''}" required><button class="btn small primary">Save</button>${a.limit_override ? `<button type="button" class="btn small ghost quiet" data-clear-limit="${esc(a.account_id)}">Clear</button>` : ''}</form>`
         : ''}
     </div>`;
   }).join('');
   return `<h2 class="side-title">Credit card usage</h2>
-    ${pct != null ? `<div class="utotal"><div><span class="big num">${pct}%</span> <span class="u-word u-${usageLevel(pct)}">${usageWord[usageLevel(pct)]}</span></div>
-      <div class="muted">${money(used, 'USD', false)} used of ${money(limit, 'USD', false)} total limit, ${money(Math.max(0, limit - used), 'USD', false)} available${known.length < cards.length ? ` (${known.length} of ${cards.length} cards)` : ''}</div>
-      ${bar(pct)}</div>` : ''}
+    ${pct != null ? `<div class="utotal"><div class="utotal-top"><span class="big num">${pct}%</span><span class="u-word u-${usageLevel(pct)}">${usageWord[usageLevel(pct)]}</span>
+        <span class="utotal-amt num">${money(used, 'USD', false)}<span class="muted"> / ${money(limit, 'USD', false)}</span></span></div>
+      ${bar(pct)}
+      <div class="muted small">${money(Math.max(0, limit - used), 'USD', false)} available${known.length < cards.length ? ` · ${known.length} of ${cards.length} cards` : ''}</div></div>` : ''}
     ${(() => {
       const missing = cards.filter((c) => !limitOf(c));
       const owed = missing.filter((c) => (c.current_balance ?? 0) > 0);
@@ -1745,17 +1748,16 @@ function creditUsageHtml() {
 const fmtDue = (d: string | null | undefined) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
 
 // One small line per card from Liabilities: interest rate, minimum payment, due date (each may be missing).
-function cardTermsHtml(a: Account) {
+function cardTerms(a: Account): string[] {
   const l = dash.liabilities.find((x) => x.account_id === a.account_id && x.kind === 'credit');
-  if (!l) return '';
+  if (!l) return [];
   const apr = (l.aprs ?? []).find((x: any) => x.apr_type === 'purchase_apr');
-  const bits = [
-    apr ? `<strong class="num">${apr.apr_percentage}% APR</strong>` : '',
+  return [
+    apr ? `<strong class="num">${apr.apr_percentage}%</strong> APR` : '',
     l.minimum_payment_amount != null && (a.current_balance ?? 0) > 0 ? `${money(l.minimum_payment_amount)} min` : '',
     l.next_payment_due_date && (a.current_balance ?? 0) > 0 ? `due ${fmtDue(l.next_payment_due_date)}` : '',
     l.is_overdue ? '<span class="u-word u-high">⚠ Overdue</span>' : '',
   ].filter(Boolean);
-  return bits.length ? `<div class="urow-terms small muted">${bits.join(' · ')}</div>` : '';
 }
 
 // Loans: connected loan accounts (with Plaid's loan details when the bank shares them) plus ones you entered.
@@ -1787,7 +1789,7 @@ function loansHtml() {
   ].sort((x, y) => y.bal - x.bal).map((r) => r.html);
   const total = connected.reduce((t, a) => t + (a.current_balance ?? 0), 0) + manual.reduce((t, m) => t + m.value, 0);
   return `<div class="side-head"><h2 class="side-title">Loans</h2>${rows.length ? `<span class="num">${money(total, 'USD', false)}</span>` : ''}</div>
-    ${rows.join('') || '<p class="muted small" style="margin:0">No loans yet. Connect your lender with <strong>+ Add connection</strong>, or use <strong>+ Add debt</strong> under Debts to enter one by hand.</p>'}`;
+    ${rows.join('') || '<p class="muted small" style="margin:0">No loans yet. Connect your lender with <strong>+ Connect</strong>, or use <strong>+ Add debt</strong> under Debts to enter one by hand.</p>'}`;
 }
 
 function wireCredit() {
