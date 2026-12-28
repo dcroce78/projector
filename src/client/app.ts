@@ -1146,28 +1146,22 @@ function debtFreeCardHtml() {
   if (missing.length) return `${head}<p class="muted small" style="margin:0 0 10px">Set the missing rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} to see your goals.</p><a class="btn small primary" href="#/debt">Open Debt plan</a>`;
   const av = simulate(debts, debtExtra, 'avalanche'), sn = simulate(debts, debtExtra, 'snowball');
   const r = av.interest <= sn.interest ? av : sn;
-  // Two goals from the same plan: everything but mortgages, then everything.
-  const consumer = debts.filter((d) => !d.isMortgage);
-  const goals: [string, string, Debt[], number | null][] = [
-    ['Debt-free except mortgages', 'Cards, car and other loans', consumer, consumer.length ? Math.max(...consumer.map((d) => r.payoff[d.id] ?? Infinity)) : null],
-    ['Completely debt-free', 'Mortgages included', debts, r.stuck ? Infinity : r.months],
-  ];
-  const C = 2 * Math.PI * 42;
-  const goal = ([title, sub, list, m]: (typeof goals)[number]) => {
-    if (!list.length || m == null) return '';
-    const start = list.reduce((t, d) => t + d.balance, 0);
-    // Share of this goal's balance paid down over the next 12 months.
-    const left = list.reduce((t, d) => t + (r.after12[d.id] ?? d.balance), 0);
-    const pct = start ? Math.min(100, Math.round(((start - left) / start) * 100)) : 0;
-    return `<div class="goal">
-      <svg class="ring df-ring" viewBox="0 0 100 100" role="img" aria-label="${pct}% of these debts paid off within 12 months"><circle cx="50" cy="50" r="42" class="ring-bg"/><circle cx="50" cy="50" r="42" class="ring-fg" stroke-dasharray="${(C * pct) / 100} ${C}" transform="rotate(-90 50 50)"/>
-        <text x="50" y="55" text-anchor="middle" class="ring-pct">${pct}%</text></svg>
-      <div><div class="t2-l">${title}</div><div class="df-big">${m === Infinity ? 'Not at this pace' : monthYear(addMonthsTo(m))}</div>
-        <div class="muted small">${m === Infinity ? sub : `${spanText(m)} · ${money(start, 'USD', false)} · ${sub.toLowerCase()}`}</div></div></div>`;
-  };
+  // The card leads with what to pay down now; the only date shown is debt-free except mortgages.
   const focus = debts.find((d) => d.id === r.order.find((id) => (r.payoff[id] ?? 999) > 0));
-  return `${head}<div class="goals">${goals.map(goal).join('')}</div>
-    ${focus ? `<div class="small" style="margin-top:10px">Focus now: <strong>${esc(focus.name)}</strong>${focus.apr != null ? ` <span class="muted">(${focus.apr}%)</span>` : ''}</div>` : ''}`;
+  const why = r === av ? 'highest interest rate' : 'smallest balance';
+  const consumer = debts.filter((d) => !d.isMortgage);
+  const cm = consumer.length ? Math.max(...consumer.map((d) => r.payoff[d.id] ?? Infinity)) : null;
+  const fm = focus ? r.payoff[focus.id] : undefined;
+  return `${head}
+    ${focus ? `<div class="focus-hero">
+      <div class="fh-main">
+        <div class="t2-l">Focus now</div>
+        <div class="fh-name">${focus.kind === 'acct' ? `<a class="alink" href="#/account/${encodeURIComponent(focus.id)}">${esc(focus.name)}</a>` : `<a class="alink" href="#/item/${focus.id}">${esc(focus.name)}</a>`}</div>
+        <div class="muted small"><span class="num">${money(focus.balance, 'USD', false)}</span>${focus.apr != null ? ` · <strong class="num">${focus.apr}%</strong> APR` : ''} · ${why}</div>
+      </div>
+      <div class="fh-when"><div class="t2-l">Paid off</div><div class="fh-date">${fm ? monthYear(addMonthsTo(fm)) : 'Not at this pace'}</div><div class="muted small">${fm ? spanText(fm) : ''}</div></div>
+    </div>` : ''}
+    ${cm != null ? `<div class="fh-goal"><span>Debt-free except mortgages</span><strong>${cm === Infinity ? 'Not at this pace' : monthYear(addMonthsTo(cm))}</strong>${cm !== Infinity ? `<span class="muted small">${spanText(cm)}</span>` : ''}</div>` : ''}`;
 }
 
 // Big headline: debt-free date and a progress ring of how much of today's debt goes away in year one.
