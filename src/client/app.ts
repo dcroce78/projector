@@ -1852,7 +1852,7 @@ function investModuleHtml(a: Account) {
 }
 
 // ---------- things you own: purchase, and for a home, the mortgage ----------
-type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string; loan_links?: string[] };
+type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string; loan_links?: string[]; mileage?: number };
 let editingDetails = false;
 let ownedPts: ChartPt[] = [];
 
@@ -1920,8 +1920,7 @@ function ownedModuleHtml(m: Manual) {
   const links = linksOf(m);
   const hasAny = d.purchase_price != null || d.purchase_date || d.loan_start || d.loan_link || links.length;
   const title = home ? 'Purchase and mortgage' : car ? 'Purchase and loan' : 'Purchase';
-  const ask = home || car ? linkAskHtml(m, links) : '';
-  if (editingDetails || !hasAny) return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2>${hasAny ? '' : '<span class="muted small">Optional</span>'}</div>${ask}${detailsFormHtml(m, d)}</section>`;
+  if (editingDetails || !hasAny) return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2>${hasAny ? '' : '<span class="muted small">Optional</span>'}</div>${detailsFormHtml(m, d)}${home || car ? loansBlockHtml(m, links) : ''}</section>`;
 
   const V = m.value, P = d.purchase_price ?? null;
   const yrs = d.purchase_date ? (Date.now() - toDate(d.purchase_date).getTime()) / (365.25 * 86_400_000) : null;
@@ -1941,10 +1940,7 @@ function ownedModuleHtml(m: Manual) {
   const bal = noLoan ? 0 : loans.length ? loans.reduce((t, x) => t + x.bal, 0) : sched?.balNow ?? null;
   if (sched && P && !d.fromLender) tiles.push(tileM('Down payment', money(Math.max(0, P - sched.L0), 'USD', false), `${Math.round((Math.max(0, P - sched.L0) / P) * 100)}% of the price`));
   if (bal != null) {
-    if (noLoan && (home || car)) tiles.push(tileM(home ? 'Mortgage' : 'Loan', 'Paid off', 'No loan linked'));
-    else if (!loans.length) tiles.push(tileM(home ? 'Mortgage balance' : 'Loan balance', money(bal, 'USD', false), 'Estimated from the schedule'));
-    for (const x of loans) tiles.push(tileM(loanLabelOf(x.ref), money(x.bal, 'USD', false), `<a class="alink" href="${x.href}">${esc(x.name)}</a> · <button class="textbtn small quiet-link" data-unlink-ref="${esc(x.ref)}" data-owner="${m.id}">Unlink</button>`));
-    if (loans.length > 1) tiles.push(tileM('Owed in all', money(bal, 'USD', false), `${loans.length} loans`));
+    if (!noLoan && !loans.length) tiles.push(tileM(home ? 'Mortgage balance' : 'Loan balance', money(bal, 'USD', false), 'Estimated from the schedule'));
     tiles.push(tileM('Equity', money(V - bal, 'USD', false), V > 0 ? `${Math.round(((V - bal) / V) * 100)}% of the value${loans.length > 1 ? ', after all loans' : ''}` : '', V - bal >= 0 ? '' : 'down'));
   }
   if (sched) {
@@ -1979,7 +1975,8 @@ function ownedModuleHtml(m: Manual) {
       <p class="muted small nw-note">Estimated: value grows in a straight line from what you paid to today’s value${sched ? ', and the mortgage follows its schedule' : ''}.</p></div>`;
   }
   return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2><button class="textbtn small" data-edit-details>Edit</button></div>
-    ${ask}<div class="owned-grid${chart ? '' : ' solo'}"><div class="tiles2 owned-tiles">${tiles.join('')}</div>${chart}</div></section>`;
+    <div class="owned-grid${chart ? '' : ' solo'}"><div class="tiles2 owned-tiles">${tiles.join('')}</div>${chart}</div>
+    ${home || car ? loansBlockHtml(m, links) : ''}</section>`;
 }
 
 // ---------- linking loans to what they paid for (stored on the home or car as loan_links) ----------
@@ -1994,11 +1991,22 @@ const loanLabelOf = (ref: string) => {
 // another home or vehicle are marked; picking one asks before moving it.
 function linkAskHtml(m: Manual, links: string[]) {
   const opts = loanChoices(m).filter(([v]) => !links.includes(v));
-  if (!opts.length && links.length) return '';
+  if (!opts.length) return '';
   const label = (v: string, l: string) => { const o = ownerOf(v); return o ? `${l}, on ${mName(o)}` : l; };
-  return `<form class="link-ask" data-link-owner="${m.id}"><span>${links.length ? 'Add another loan' : m.kind === 'home' ? 'Is there a mortgage on it?' : 'Is there a loan on it?'}</span>
-    ${opts.length ? `<select name="ref" aria-label="Loan">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(label(v, l))}</option>`).join('')}</select><button class="btn small primary">Link</button>` : ''}
-    ${links.length ? '' : '<span class="muted small">None linked counts as paid off.</span>'}</form>`;
+  return `<form class="link-ask" data-link-owner="${m.id}"><span>${links.length ? 'Add another loan' : 'Add a loan'}</span>
+    <select name="ref" aria-label="Loan">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(label(v, l))}</option>`).join('')}</select><button class="btn small primary">Link</button></form>`;
+}
+
+// The loans on a home or car: one row each (with Unlink), the total, then a row to add one.
+function loansBlockHtml(m: Manual, links: string[]) {
+  const loans = links.map((ref) => ({ ref, l: linkedLoan(ref) })).filter((x) => x.l) as { ref: string; l: { bal: number; name: string; href: string } }[];
+  const total = loans.reduce((t, x) => t + x.l.bal, 0);
+  const rows = loans.map((x) => `<div class="loan-row"><span class="lr-kind muted small">${loanLabelOf(x.ref)}</span><a class="alink lr-name" href="${x.l.href}">${esc(x.l.name)}</a>
+      <span class="lr-bal num">${money(x.l.bal, 'USD', false)}</span><button class="btn small ghost" data-unlink-ref="${esc(x.ref)}" data-owner="${m.id}">Unlink</button></div>`).join('');
+  return `<div class="loans-block"><h3>${m.kind === 'home' ? 'Mortgage and loans on it' : 'Loans on it'}</h3>
+    ${rows || '<p class="muted small lr-none">None linked, so it counts as paid off.</p>'}
+    ${loans.length > 1 ? `<div class="loan-row lr-total"><span class="lr-kind"></span><span class="lr-name">Owed in all</span><span class="lr-bal num">${money(total, 'USD', false)}</span><span></span></div>` : ''}
+    ${linkAskHtml(m, links)}</div>`;
 }
 
 // On a loan (connected or entered): what it paid for, and what that means together.
@@ -2106,7 +2114,7 @@ function renderDetailPage(r: Route) {
         <div>${editingName
           ? `<form class="rename-form item-rename"><input name="name" value="${esc(m.name)}" maxlength="80" aria-label="Name" required><button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-rename>Cancel</button></form>`
           : `<h1>${esc(mName(m))}</h1>`}
-          <div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''} · entered by you · updated ${ago(m.updated_at)}${editingName ? '' : ' · <button class="textbtn" data-rename>Rename</button>'}</div></div></div>
+          <div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''} ${m.kind === 'car' && m.details?.mileage != null ? ` · ${m.details.mileage.toLocaleString('en-US')} miles` : ''} · entered by you · updated ${ago(m.updated_at)}${editingName ? '' : ' · <button class="textbtn" data-rename>Rename</button>'}${isLoan ? '' : ' · <button class="textbtn" data-goto-value>Update value</button>'}${m.kind === 'car' ? ` · <button class="textbtn" data-mileage>${m.details?.mileage != null ? 'Change mileage' : 'Add mileage'}</button>` : ''}</div></div></div>
         <div class="hero-r"><div class="big num">${money(m.value, 'USD', false)}</div><div class="muted small">${isLoan ? 'owed' : 'estimated value'}</div></div></section>
       ${ownedModuleHtml(m)}
       <section class="sheet"><h2 style="margin-bottom:10px">Update</h2>
@@ -2122,6 +2130,16 @@ function renderDetailPage(r: Route) {
         ${isLoan ? `<p class="small" style="margin:12px 0 0">Loan type: ${loanKindSelect('data-loan-manual', m.id, manualLoanKind(m))}</p>` : ''}
         <p class="muted small" style="margin:12px 0 0">${isPriced(m) ? 'Value = amount × price. Update the price when you like; live prices may come later.' : 'Projector doesn’t track history for things you enter by hand; it uses the value you set here.'}</p></section>`;
     wireOwnedModule(main, m);
+    const gv = main.querySelector<HTMLButtonElement>('[data-goto-value]');
+    if (gv) gv.onclick = () => { const i = main.querySelector<HTMLInputElement>('.item-form input[type=number]'); i?.scrollIntoView({ block: 'center' }); i?.focus(); i?.select(); };
+    const mi = main.querySelector<HTMLButtonElement>('[data-mileage]');
+    if (mi) mi.onclick = () => {
+      const v = prompt('Mileage (leave empty to clear)', m.details?.mileage != null ? String(m.details.mileage) : '');
+      if (v == null) return;
+      const n = v.trim() === '' ? null : Math.round(Number(v.replace(/[,\s]/g, '')));
+      if (n != null && !(n >= 0 && n < 10_000_000)) { toast('Enter the miles as a number.', true); return; }
+      mutate(`/api/manual/${m.id}`, 'PATCH', { details: { mileage: n } }, n == null ? 'Mileage cleared.' : 'Mileage saved.');
+    };
     main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
     const rn = main.querySelector<HTMLButtonElement>('[data-rename]');
     if (rn) rn.onclick = () => { editingName = true; render(); main.querySelector<HTMLInputElement>('.item-rename input')?.select(); };

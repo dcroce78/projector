@@ -311,6 +311,7 @@ const DETAIL_KEYS: Record<string, (v: any) => boolean> = {
   loan_start: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10,
   loan_rate: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 100,
   loan_years: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 50,
+  mileage: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e7,
   loan_links: (v) => Array.isArray(v) && v.length <= 50 && new Set(v).size === v.length && v.every((x) => typeof x === 'string' && x.length <= 120 && /^(a|m):/.test(x)),
   loan_link: (v) => typeof v === 'string' && v.length <= 120 && (v === 'none' || /^(a|m):/.test(v)), // 'none' = no loan (paid off)
 };

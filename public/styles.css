@@ -933,3 +933,12 @@ td.nowrap { white-space: nowrap; }
 .link-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--sheet-2); font-size: 14px; }
 .link-ask select { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); max-width: 100%; min-width: 0; }
 section > .link-ask:last-child { margin-bottom: 0; }
+.loans-block { margin-top: 16px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.loans-block h3 { font-size: 14px; font-weight: 650; margin: 0 0 6px; }
+.loan-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.lr-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-bal { font-weight: 650; text-align: right; }
+.lr-total { font-weight: 650; border-bottom: 0; }
+.lr-none { margin: 4px 0 8px; }
+.loans-block .link-ask { margin: 10px 0 0; }
+@media (max-width: 560px) { .loan-row { grid-template-columns: minmax(0, 1fr) auto auto; } .lr-kind { display: none; } }
