@@ -621,7 +621,7 @@ function wireAll(main: HTMLElement) {
   if (document.getElementById('holdings')) renderHoldings();
   main.querySelectorAll<HTMLButtonElement>('[data-inv-scope]').forEach((b) => (b.onclick = () => { invScope = b.dataset.invScope as typeof invScope; localStorage.setItem('projector_inv_scope', invScope); render(); }));
   main.querySelectorAll<HTMLButtonElement>('[data-inv-group]').forEach((b) => (b.onclick = () => { invGroup = b.dataset.invGroup as typeof invGroup; localStorage.setItem('projector_inv_group', invGroup); render(); }));
-  main.querySelectorAll<HTMLElement>('.own-seg').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, esc(el.dataset.tip ?? ''))); el.addEventListener('mouseleave', hideTip); });
+  main.querySelectorAll<HTMLElement>('.own-seg, .own-k').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, esc(el.dataset.tip ?? ''))); el.addEventListener('mouseleave', hideTip); });
   main.querySelectorAll<SVGPathElement>('.slice').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, el.dataset.tip ?? '')); el.addEventListener('mouseleave', hideTip); });
   if (document.getElementById('txns') && !parseRoute()?.kind.match(/account/)) renderTxns();
   if (document.getElementById('debtplan')) wireDebtPlan(main);
@@ -894,7 +894,7 @@ function ownMixHtml() {
       <div class="own-bar" role="img" aria-label="${esc(`What you own by kind: ${parts.map(([k, v]) => `${OWN_LABEL[k]} ${pct(v)}`).join(', ')}`)}">
         ${parts.map(([k, v]) => `<span class="own-seg" style="flex-grow:${v.toFixed(2)};background:${OWN_COLOR[k]}" data-tip="${esc(tipOf(k, v))}"></span>`).join('')}
       </div>
-      <div class="own-keys">${parts.map(([k, v]) => `<div class="own-k"><i style="background:${OWN_COLOR[k]}"></i><span class="own-kn">${OWN_LABEL[k]}</span><span class="own-kv num">${privacy ? '' : compact(v)}</span><span class="own-kp num muted">${esc(pct(v))}</span></div>`).join('')}</div>
+      <div class="own-keys">${parts.filter(([, v]) => v / total >= 0.01).map(([k, v]) => `<span class="own-k" data-tip="${esc(tipOf(k, v))}"><i style="background:${OWN_COLOR[k]}"></i>${OWN_LABEL[k]} <b class="num">${esc(pct(v))}</b></span>`).join('')}</div>
       ${equity != null ? `<div class="muted small own-eq">Real estate equity after mortgages: <span class="num">${money(equity, 'USD', false)}</span></div>` : ''}
     </div>`;
 }

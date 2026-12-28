@@ -15,7 +15,7 @@ One line per feature. Keep this list working; add to it when you add something (
 - Net worth with history chart (show/hide, 1M–All ranges), assets and debts totals
 - Assets and Debts columns grouped by type, sorted by balance; hide/unhide accounts; view hidden accounts
 - Hand-entered assets and debts: homes, cars, metals, crypto, collectibles, other, loans; rename and update values
-- "What you own" bar by kind (biggest first), every kind listed under it with amount and share, plus home equity after mortgages
+- "What you own" bar by kind (biggest first) with one line of shares under it (amounts on hover; kinds under 1% only in the bar), plus home equity after mortgages
 - Coming up: next 7 days of expected bills and income
 - Debt plan card: the debt to focus on now (balance, APR, payoff month) and the debt-free-except-mortgages date; when a debt is missing its rate or payment, "Set rate" / "Set payment" buttons right in the card
 - Sidebar: last 48 hours (category pills), credit card usage (limits, APR, due dates, editable limit) (loans are in the Debts column, the Debt tab and each loan's page)
