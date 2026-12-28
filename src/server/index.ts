@@ -308,6 +308,7 @@ type ManualIn = { kind?: string; name?: string; value?: number; loan_kind?: stri
 const DETAIL_KEYS: Record<string, (v: any) => boolean> = {
   purchase_price: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10,
   purchase_date: (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v),
+  down_payment: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10,
   loan_start: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10,
   loan_rate: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 100,
   loan_years: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 50,

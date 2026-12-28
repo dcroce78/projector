@@ -1852,7 +1852,7 @@ function investModuleHtml(a: Account) {
 }
 
 // ---------- things you own: purchase, and for a home, the mortgage ----------
-type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string; loan_links?: string[]; mileage?: number };
+type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string; loan_links?: string[]; mileage?: number; down_payment?: number };
 let editingDetails = false;
 let editingValue = false;  // the value box at the top of a thing you own
 let ownedPts: ChartPt[] = [];
@@ -1909,6 +1909,7 @@ function effectiveDetails(m: Manual): Details & { loan_date?: string; fromLender
     return { ...d, loan_start: d.loan_start ?? t.start, loan_rate: d.loan_rate ?? t.rate, loan_years: d.loan_years ?? t.years, loan_date: t.date,
       fromLender: d.loan_start == null, primary: ref };
   }
+  if (d.loan_start == null && d.purchase_price != null && d.down_payment != null) return { ...d, loan_start: Math.max(0, d.purchase_price - d.down_payment), primary: links[0] };
   return { ...d, primary: links[0] };
 }
 
@@ -1933,13 +1934,6 @@ function ownedModuleHtml(m: Manual) {
 
   const V = m.value, P = d.purchase_price ?? null;
   const yrs = d.purchase_date ? (Date.now() - toDate(d.purchase_date).getTime()) / (365.25 * 86_400_000) : null;
-  const tiles: string[] = [];
-  if (P != null) tiles.push(tileM(isPriced(m) ? 'You paid' : 'Bought for', money(P, 'USD', false), d.purchase_date ? longDate(d.purchase_date) : ''));
-  if (P) {
-    const ch = V - P, pct = (ch / P) * 100;
-    const perYr = yrs && yrs >= 1 && V > 0 ? (Math.pow(V / P, 1 / yrs) - 1) * 100 : null;
-    tiles.push(tileM(ch >= 0 ? 'Gained in value' : 'Lost in value', signed(ch), `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%${perYr != null ? `, ${perYr >= 0 ? '+' : '−'}${Math.abs(perYr).toFixed(1)}% a year` : ''}`, ch >= 0 ? 'in' : 'down'));
-  }
   const loans = links.map((ref) => ({ ref, ...linkedLoan(ref)! })).filter((x) => x.name);
   const loan = loans.find((x) => x.ref === d.primary) ?? null;   // the one the schedule describes
   // No loan linked (and no starting mortgage typed in) = paid off or bought outright.
@@ -1947,21 +1941,38 @@ function ownedModuleHtml(m: Manual) {
   const sched = noLoan ? null : mortgageSchedule(d);
   // Everything owed on it: every linked loan, or the schedule's estimate when none is linked.
   const bal = noLoan ? 0 : loans.length ? loans.reduce((t, x) => t + x.bal, 0) : sched?.balNow ?? null;
-  if (sched && P && !d.fromLender) tiles.push(tileM('Down payment', money(Math.max(0, P - sched.L0), 'USD', false), `${Math.round((Math.max(0, P - sched.L0) / P) * 100)}% of the price`));
-  if (bal != null) {
-    if (!noLoan && !loans.length) tiles.push(tileM(home ? 'Mortgage balance' : 'Loan balance', money(bal, 'USD', false), 'Estimated from the schedule'));
-    tiles.push(tileM('Equity', money(V - bal, 'USD', false), V > 0 ? `${Math.round(((V - bal) / V) * 100)}% of the value${loans.length > 1 ? ', after all loans' : ''}` : '', V - bal >= 0 ? '' : 'down'));
+
+  // Grouped label/value rows instead of a wall of tiles.
+  type Row = [string, string, string?, string?];
+  const purchase: Row[] = [], mortgage: Row[] = [];
+  if (P != null) purchase.push([isPriced(m) ? 'You paid' : 'Bought for', money(P, 'USD', false), d.purchase_date ? longDate(d.purchase_date) : '']);
+  // Down payment: yours if you typed it, otherwise price minus the starting mortgage.
+  const down = d.down_payment ?? (sched && P && !d.fromLender ? Math.max(0, P - sched.L0) : null);
+  if (down != null && (home || car)) purchase.push(['Down payment', money(down, 'USD', false), P ? `${Math.round((down / P) * 100)}% of the price${d.down_payment == null ? ', price minus the mortgage' : ''}` : '']);
+  if (P) {
+    const ch = V - P, pct = (ch / P) * 100;
+    const perYr = yrs && yrs >= 1 && V > 0 ? (Math.pow(V / P, 1 / yrs) - 1) * 100 : null;
+    purchase.push([ch >= 0 ? 'Gained in value' : 'Lost in value', signed(ch), `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%${perYr != null ? `, ${perYr >= 0 ? '+' : '−'}${Math.abs(perYr).toFixed(1)}% a year` : ''}`, ch >= 0 ? 'in' : 'down']);
   }
   if (sched) {
-    tiles.push(tileM('Monthly principal and interest', money(sched.pmt), `${d.loan_rate}% for ${d.loan_years ?? 30} years${d.fromLender ? ', from your lender' : ''}`));
-    if (loan) tiles.push(tileM('Principal paid so far', money(Math.max(0, sched.L0 - loan.bal), 'USD', false), `${Math.round((Math.max(0, sched.L0 - loan.bal) / sched.L0) * 100)}% of ${money(sched.L0, 'USD', false)}`, 'in'));
+    mortgage.push(['Monthly principal and interest', money(sched.pmt), `${d.loan_rate}% for ${d.loan_years ?? 30} years`]);
+    if (loan) mortgage.push(['Principal paid so far', money(Math.max(0, sched.L0 - loan.bal), 'USD', false), `${Math.round((Math.max(0, sched.L0 - loan.bal) / sched.L0) * 100)}% of ${money(sched.L0, 'USD', false)}`, 'in']);
+    mortgage.push(['Interest paid so far', money(sched.interestSoFar, 'USD', false), 'Estimated']);
     if (loan) {
-      const ahead = sched.balNow - loan.bal;
-      if (Math.abs(ahead) > 500) tiles.push(tileM(ahead > 0 ? 'Ahead of schedule' : 'Behind schedule', money(Math.abs(ahead), 'USD', false), ahead > 0 ? 'Paid down beyond the required payments' : 'More owed than the schedule expects', ahead > 0 ? 'in' : 'down'));
       const n = monthsToPayoff(loan.bal, sched.r, sched.pmt);
-      if (isFinite(n)) tiles.push(tileM('Paid off around', monthYear(addMonthsTo(n)), `Schedule says ${monthYear(sched.end)}`));
-    } else tiles.push(tileM('Paid off', monthYear(sched.end), 'By the schedule'));
-    tiles.push(tileM('Interest paid so far', money(sched.interestSoFar, 'USD', false), 'Estimated'));
+      const ahead = sched.balNow - loan.bal;
+      if (isFinite(n)) mortgage.push(['Paid off around', monthYear(addMonthsTo(n)), `${Math.abs(ahead) > 500 ? `${money(Math.abs(ahead), 'USD', false)} ${ahead > 0 ? 'ahead of' : 'behind'} schedule; ` : ''}schedule says ${monthYear(sched.end)}`]);
+    } else mortgage.push(['Paid off', monthYear(sched.end), 'By the schedule']);
+  }
+  const group = (h: string, rows: Row[]) => rows.length ? `<div class="kv-group"><h3>${h}</h3>${rows.map(([l, v, sub, cls]) => `<div class="kv"><span class="kv-l">${l}${sub ? `<span class="kv-s">${sub}</span>` : ''}</span><span class="kv-v num ${cls ?? ''}">${v}</span></div>`).join('')}</div>` : '';
+
+  // The headline: equity, as value split into what you own and what you owe.
+  let headline = '';
+  if (bal != null && V > 0) {
+    const eq = V - bal, pctEq = Math.max(0, Math.min(100, (eq / V) * 100));
+    headline = `<div class="eq-head"><div class="t2-l">Equity</div><div class="eq-big num${eq < 0 ? ' down' : ''}">${money(eq, 'USD', false)}</div>
+      <div class="eq-bar" role="img" aria-label="${Math.round(pctEq)}% yours"><i style="width:${pctEq}%"></i></div>
+      <div class="eq-legend"><span><b class="sw own"></b>Yours ${Math.round(pctEq)}%</span><span><b class="sw owe"></b>${noLoan ? 'Nothing owed' : `Owed ${money(bal, 'USD', false)}${loans.length ? '' : ' (estimated)'}`}</span><span class="muted">Value ${money(V, 'USD', false)}</span></div></div>`;
   }
   // Equity over time: value drawn as a straight line from what you paid, the loan by its schedule
   // (bent to land on the linked loan's real balance). Estimated, so dashed.
@@ -1980,13 +1991,15 @@ function ownedModuleHtml(m: Manual) {
     }
     pts.push({ date: todayIso(), v: V - (bal ?? 0) });
     ownedPts = thin(pts);
-    chart = `<div class="owned-chart"><h3 class="h3s">${sched || loan ? 'Equity' : 'Value'} since you bought it</h3>${lineChartHtml(ownedPts, '#008a17', 'Equity')}
+    chart = `<div class="owned-chart"><h3>${sched || loan ? 'Equity' : 'Value'} since you bought it</h3>${lineChartHtml(ownedPts, '#008a17', 'Equity')}
       <p class="muted small nw-note">Estimated: value grows in a straight line from what you paid to today’s value${sched ? ', and the mortgage follows its schedule' : ''}.</p></div>`;
   }
   const needDate = !sched && !noLoan && d.loan_start && d.loan_rate != null && !d.purchase_date && !d.loan_date;
+  const left = headline + (chart || (headline && P && !d.purchase_date ? '<p class="muted small" style="margin:14px 0 0">Add when you bought it (Edit) to see your equity over time.</p>' : ''));
+  const right = group('Purchase', purchase) + group(home ? 'Mortgage' : 'Loan', mortgage);
   return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2><button class="textbtn small" data-edit-details>Edit</button></div>
     ${needDate ? '<p class="card-tip">Add when you bought it (Edit) to see the mortgage schedule, interest paid and payoff date.</p>' : ''}
-    <div class="owned-grid${chart ? '' : ' solo'}"><div class="tiles2 owned-tiles">${tiles.join('')}</div>${chart}</div>
+    <div class="owned-grid${left && right ? '' : ' solo'}">${left ? `<div>${left}</div>` : ''}${right ? `<div>${right}</div>` : ''}</div>
     ${home || car ? loansBlockHtml(m, links) : ''}</section>`;
 }
 
@@ -2085,6 +2098,7 @@ function detailsFormHtml(m: Manual, d: Details) {
     <div class="df-row">
       ${f('purchase_price', isPriced(m) ? 'What you paid in total' : 'What you paid', d.purchase_price, 'type="number" min="0" step="any" placeholder="$"')}
       ${f('purchase_date', 'When you bought it', d.purchase_date, `type="date" max="${todayIso()}"`)}
+      ${home || car ? f('down_payment', 'Down payment', d.down_payment, 'type="number" min="0" step="any" placeholder="$ (optional)"') : ''}
     </div>
     ${home ? `<div class="df-row">
       ${f('loan_start', 'Mortgage at the start', d.loan_start, `type="number" min="0" step="any" placeholder="${lt ? `${Math.round(lt.start).toLocaleString('en-US')} (lender)` : '$'}"`)}
@@ -2105,7 +2119,7 @@ function wireOwnedModule(root: HTMLElement, m: Manual) {
   if (form) form.onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(form), details: Record<string, unknown> = {};
-    for (const k of ['purchase_price', 'loan_start', 'loan_rate', 'loan_years']) if (fd.has(k)) { const v = String(fd.get(k)).trim(); details[k] = v === '' ? null : Number(v); }
+    for (const k of ['purchase_price', 'down_payment', 'loan_start', 'loan_rate', 'loan_years']) if (fd.has(k)) { const v = String(fd.get(k)).trim(); details[k] = v === '' ? null : Number(v); }
     for (const k of ['purchase_date']) if (fd.has(k)) { const v = String(fd.get(k)); details[k] = v || null; }
     editingDetails = false;
     mutate(`/api/manual/${m.id}`, 'PATCH', { details }, 'Saved.');
