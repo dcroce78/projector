@@ -76,6 +76,12 @@ This repository is **public**. The app is built so personal data never lands in 
 
 AI coding agents working on this repo must follow the same rules.
 
+## Contributing
+
+Pull requests are welcome. Changes should **add** to the app rather than replace what's there: keep
+existing features working (they're listed in `FEATURES.md`), and if something has to change or go away,
+say so in the pull request. Agent rules are in `AGENTS.md` (Claude Code picks them up via `CLAUDE.md`).
+
 ## Good to know
 
 - **Costs.** Plaid bills your account. Transactions is a monthly per-connection subscription.

@@ -1,0 +1,39 @@
+# Features
+
+One line per feature. Keep this list working; add to it when you add something (see AGENTS.md).
+
+## Everywhere
+- Tabs: Overview, Cash flow, Invest, Activity (transactions), Debt; phone layout with a sticky two-row header
+- Connect banks through your own Plaid account (Production); Reconnect a broken login; disconnect
+- Refresh pulls new data on demand only (at most once a minute) with per-bank progress
+- Privacy mode hides amounts, account names, last-4 digits and addresses
+- Optional password (`APP_PASSWORD`); bank tokens encrypted on disk
+- CSV export of transactions and accounts
+
+## Overview
+- Net worth with history chart (show/hide, 1M–All ranges), assets and debts totals
+- Assets and Debts columns grouped by type, sorted by balance; hide/unhide accounts; view hidden accounts
+- Hand-entered assets and debts: homes, cars, metals, crypto, collectibles, other, loans; rename and update values
+- "What you own" bar by kind (biggest first) with home equity after mortgages
+- Coming up: next 7 days of expected bills and income
+- Debt plan card with two goals (debt-free except mortgages, completely debt-free)
+- Sidebar: last 48 hours (category pills), credit card usage (limits, APR, minimums, due dates, editable limit), loans
+- Account, item and holding detail pages with balance history; loan payoff estimate and pay-more scenarios
+
+## Cash flow
+- Two-month bill calendar (today highlighted, past days muted), click a day for details
+- Recurring income and bills found from history; add your own, remove ones that aren't recurring; sortable
+- Spending by month (click a month) and where it went by category (click a category)
+
+## Invest
+- Total value, gain or loss, holdings and accounts
+- "By type" donut (stocks, bonds, cash, crypto, metals; ETFs counted by what they hold; optional hand-entered crypto/metals) and "By account" donut
+- Holdings table, sortable, with a Type you can change per ticker; ticker pages with a TradingView chart
+
+## Activity
+- Transactions by month with search; change a merchant's category (applies to every transaction from it)
+
+## Debt
+- Avalanche and snowball plans vs minimums only, debt-free date, total-debt chart, payoff timeline
+- Set your own rate or minimum per debt
+- What-if panel: extra per month, one-time payment, include or leave out debts
