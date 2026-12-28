@@ -446,6 +446,18 @@ app.post('/api/categories', (req, res) => {
   res.json({ saved: items.length });
 });
 
+// Asset class per ticker, chosen in the app. Body: { ticker, class } (class null = back to the guess).
+const ASSET_CLASSES = new Set(['stocks', 'bonds', 'cash', 'crypto', 'metals', 'other']);
+app.post('/api/asset-class', (req, res) => {
+  const ticker = typeof req.body?.ticker === 'string' ? req.body.ticker.trim().toUpperCase().slice(0, 40) : '';
+  const cls = req.body?.class ?? null;
+  if (!ticker || (cls !== null && !ASSET_CLASSES.has(cls))) return res.status(400).json({ message: 'Need a ticker and a valid class.' });
+  if (cls === null) db.prepare('DELETE FROM asset_classes WHERE ticker = ?').run(ticker);
+  else db.prepare(`INSERT INTO asset_classes (ticker, class, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(ticker) DO UPDATE SET class = excluded.class, updated_at = excluded.updated_at`).run(ticker, cls, new Date().toISOString());
+  res.json({ ok: true });
+});
+
 // ---------- CSV export ----------
 
 const csvCell = (v: unknown) => {
@@ -527,7 +539,8 @@ app.get('/api/dashboard', (_req, res) => {
   const holdings = db.prepare('SELECT account_id, security_id, name, ticker, type, quantity, price, value, cost_basis, currency FROM holdings ORDER BY value DESC').all();
   const manual = db.prepare('SELECT id, kind, name, value, loan_kind, quantity, unit, unit_price, symbol, rate, min_payment, updated_at FROM manual_items ORDER BY kind, name').all();
   const snapshots = db.prepare('SELECT account_id, date, balance FROM balance_snapshots ORDER BY date').all();
-  res.json({ accounts, transactions: txOut, liabilities, holdings, manual, snapshots });
+  const asset_classes = Object.fromEntries((db.prepare('SELECT ticker, class FROM asset_classes').all() as any[]).map((r) => [r.ticker, r.class]));
+  res.json({ accounts, transactions: txOut, liabilities, holdings, manual, snapshots, asset_classes });
 });
 
 // ---------- static frontend ----------

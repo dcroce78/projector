@@ -114,6 +114,13 @@ CREATE TABLE IF NOT EXISTS merchant_categories (
   updated_at   TEXT NOT NULL
 );
 
+-- Asset class you chose for a ticker (stocks, bonds, cash, crypto, metals, other). Overrides the guess.
+CREATE TABLE IF NOT EXISTS asset_classes (
+  ticker     TEXT PRIMARY KEY,
+  class      TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 -- Recurring bills: ones you add yourself, and detected ones you removed.
 CREATE TABLE IF NOT EXISTS recurring_custom (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

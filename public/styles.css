@@ -836,3 +836,15 @@ th.sorted .sortarrow { color: var(--navy); }
 .urow { grid-template-columns: minmax(0, 1fr); }
 /* Coming up: today matches the bill calendar */
 .wk-day.today { background: #e9f1fd; box-shadow: inset 0 0 0 2px var(--navy); }
+
+/* investments: stats | by type | by account */
+.inv-summary { grid-template-columns: minmax(240px, .75fr) 1fr 1fr; }
+@media (max-width: 1300px) { .inv-summary { grid-template-columns: 1fr 1fr; } .inv-summary .inv-stats { grid-column: 1 / -1; } }
+@media (max-width: 760px) { .inv-summary { grid-template-columns: 1fr; } }
+.inv-pie .donut-wrap { flex-direction: column; align-items: stretch; }
+.inv-pie .donut { width: 170px; height: 170px; align-self: center; }
+.inv-pie .d-legend { min-width: 0; }
+.d-name { min-width: 0; }
+.d-note { display: block; font-size: 11.5px; color: var(--ink-3); }
+.inv-alts { display: flex; gap: 7px; align-items: center; margin-top: 10px; color: var(--ink-2); cursor: pointer; }
+td.nowrap { white-space: nowrap; }

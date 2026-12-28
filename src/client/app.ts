@@ -48,7 +48,7 @@ type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan' | 'metal' | 
   quantity: number | null; unit: string | null; unit_price: number | null; symbol: string | null;
   rate: number | null; min_payment: number | null; updated_at: string };
 type Snapshot = { account_id: string; date: string; balance: number | null };
-type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[] };
+type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[]; asset_classes?: Record<string, AssetClass> };
 
 // ---------- helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -113,7 +113,7 @@ const hideTip = () => (tip().hidden = true);
 
 // ---------- state ----------
 let st: Status;
-let dash: Dashboard = { accounts: [], transactions: [], liabilities: [], holdings: [], manual: [], snapshots: [] };
+let dash: Dashboard = { accounts: [], transactions: [], liabilities: [], holdings: [], manual: [], snapshots: [], asset_classes: {} };
 let all: Dashboard = dash; // everything, including hidden accounts (only the Accounts section uses it)
 let showHidden = false;
 let selectedMonth = '';
@@ -326,6 +326,7 @@ async function refreshAll() {
     holdings: all.holdings.filter((h) => visible.has(h.account_id)),
     manual: all.manual ?? [],
     snapshots: (all.snapshots ?? []).filter((x) => visible.has(x.account_id)),
+    asset_classes: all.asset_classes ?? {},
   };
   const dismissed = new Set(recurringCfg.dismissed.map((d) => d.stream_key));
   // On a card or loan account, money coming in is a payment toward the debt, not income
@@ -452,6 +453,11 @@ function donutHtml(parts: [string, number, string][], total: number) {
   const slices: [string, number, string | null, string][] = top.map((p, i) => [p[0], p[1], p[2], DONUT_COLORS[i]]);
   // One leftover account keeps its own name; two or more become "Other".
   if (rest > 0) slices.push(parts.length === 4 ? [parts[3][0], rest, parts[3][2], '#8a93a3'] : [`Other (${parts.length - 3} accounts)`, rest, null, '#8a93a3']);
+  return donutCore(slices, total, 'Investments by account', (id) => `#/account/${encodeURIComponent(id)}`);
+}
+
+// Draws a donut plus its legend. slices: [label, value, link id or null, color].
+function donutCore(slices: [string, number, string | null, string][], total: number, aria: string, href: ((id: string) => string) | null, notes: Record<string, string> = {}) {
   const R = 70, r = 46, cx = 90, cy = 90;
   let ang = -Math.PI / 2;
   const arcs = slices.map(([label, v, , color]) => {
@@ -464,10 +470,10 @@ function donutHtml(parts: [string, number, string][], total: number) {
     return `<path class="slice" d="M${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} L${p(r, a1)} A${r},${r} 0 ${large} 0 ${p(r, a0)} Z" fill="${color}" data-tip="${esc(label)}: ${esc(money(v, 'USD', false))} (${Math.round(frac * 100)}%)"/>`;
   }).join('');
   return `<div class="donut-wrap">
-      <svg viewBox="0 0 180 180" class="donut" role="img" aria-label="Investments by account">${arcs}
+      <svg viewBox="0 0 180 180" class="donut" role="img" aria-label="${esc(aria)}">${arcs}
         <text x="${cx}" y="${cy - 2}" text-anchor="middle" class="d-total">${esc(compact(total))}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" class="d-sub">total</text></svg>
       <div class="d-legend">${slices.map(([label, v, id, color]) => `<div class="d-row"><i style="background:${color}"></i>
-        <span class="d-name">${id ? `<a class="alink" href="#/account/${encodeURIComponent(id)}">${esc(label)}</a>` : esc(label)}</span>
+        <span class="d-name">${id && href ? `<a class="alink" href="${href(id)}">${esc(label)}</a>` : esc(label)}${id && notes[id] ? `<span class="d-note">${notes[id]}</span>` : ''}</span>
         <span class="num">${money(v, 'USD', false)}</span><span class="num muted">${total ? Math.round((v / total) * 100) : 0}%</span></div>`).join('')}</div>
     </div>`;
 }
@@ -495,9 +501,68 @@ function investmentsTabHtml() {
         </div>
         <p class="muted small" style="margin:10px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p>
       </div>
+      <div class="inv-pie">${assetClassDonutHtml(hs)}</div>
       <div class="inv-pie"><h3 class="pg-title">By account</h3>${donutHtml(rows.map(([id, v]) => [accts.get(id) ? aName(accts.get(id)!) : 'Account', v, id]), total)}</div>
     </section>
     <section class="sheet" id="holdings"></section>`;
+}
+
+// ---------- asset classes ----------
+// What a holding really is, for the "By type" donut. ETFs and funds count by what they hold, so a bond ETF
+// is Bonds and a gold ETF is Metals. Order of precedence: your choice > well-known tickers > Plaid's type.
+type AssetClass = 'stocks' | 'bonds' | 'cash' | 'crypto' | 'metals' | 'other';
+const ASSET_CLASS_ORDER: AssetClass[] = ['stocks', 'bonds', 'cash', 'crypto', 'metals', 'other'];
+const ASSET_CLASS_LABEL: Record<AssetClass, string> = { stocks: 'Stocks', bonds: 'Bonds', cash: 'Cash', crypto: 'Crypto', metals: 'Gold & metals', other: 'Other' };
+// Color follows the class, never its rank (validated categorical slots 1–5, grey for Other).
+const ASSET_CLASS_COLOR: Record<AssetClass, string> = { stocks: '#257de0', bonds: '#f47230', cash: '#00b894', crypto: '#f2a600', metals: '#ee7fac', other: '#8a93a3' };
+// Well-known public funds whose type alone would mislead. Not anyone's personal data.
+const KNOWN_CLASS: Record<string, AssetClass> = Object.fromEntries([
+  ...'BND AGG BNDX TLT IEF SHY IEI GOVT SCHZ SCHR SCHO SCHP VGIT VGSH VGLT BIV BSV BLV EDV VCIT VCSH VTC LQD HYG JNK USHY MUB VTEB TIP VTIP SGOV BIL SHV USFR TFLO JPST MINT FBND IUSB BOND VBTLX VBMFX FXNAX SWAGX'.split(' ').map((t) => [t, 'bonds']),
+  ...'GLD IAU GLDM SGOL AAAU BAR OUNZ SLV SIVR PPLT PALL'.split(' ').map((t) => [t, 'metals']),
+  ...'IBIT FBTC GBTC BITB ARKB HODL BTCO BRRR EZBC BTC ETHA FETH ETHE ETH BITO'.split(' ').map((t) => [t, 'crypto']),
+  ...'SPAXX FDRXX FZFXX SPRXX SWVXX SNVXX SNOXX VMFXX VUSXX'.split(' ').map((t) => [t, 'cash']),
+]);
+function guessClass(h: Holding): AssetClass {
+  const t = (h.ticker ?? '').toUpperCase();
+  if (t && KNOWN_CLASS[t]) return KNOWN_CLASS[t];
+  if (/^CUR:/.test(t)) return 'cash';
+  switch (h.type) {
+    case 'cash': return 'cash';
+    case 'cryptocurrency': return 'crypto';
+    case 'fixed income': return 'bonds';
+    case 'equity': case 'etf': case 'mutual fund': return 'stocks';
+    default: return 'other';   // options, loans, anything Plaid can't type
+  }
+}
+const classOf = (h: Holding): AssetClass => (h.ticker && dash.asset_classes?.[h.ticker.toUpperCase()]) || guessClass(h);
+const TYPE_LABEL: Record<string, string> = { equity: 'stock', etf: 'ETF', 'mutual fund': 'fund', 'fixed income': 'bond', cash: 'cash', cryptocurrency: 'crypto', derivative: 'option' };
+let includeAlts = localStorage.getItem('projector_inv_alts') !== '0';
+
+function assetClassDonutHtml(hs: Holding[]) {
+  const sums = new Map<AssetClass, number>();
+  let funds = 0, single = 0;
+  for (const h of hs) {
+    const c = classOf(h);
+    sums.set(c, (sums.get(c) ?? 0) + (h.value ?? 0));
+    if (c === 'stocks') { if (h.type === 'equity') single += h.value ?? 0; else funds += h.value ?? 0; }
+  }
+  const alts = dash.manual.filter((m) => m.kind === 'crypto' || m.kind === 'metal');
+  if (includeAlts) for (const m of alts) { const c: AssetClass = m.kind === 'crypto' ? 'crypto' : 'metals'; sums.set(c, (sums.get(c) ?? 0) + m.value); }
+  const slices = ASSET_CLASS_ORDER.filter((c) => (sums.get(c) ?? 0) > 0.5).map((c) => [ASSET_CLASS_LABEL[c], sums.get(c)!, c, ASSET_CLASS_COLOR[c]] as [string, number, string, string]);
+  const total = slices.reduce((t, x) => t + x[1], 0);
+  const notes: Record<string, string> = {};
+  if (single > 0.5 && funds > 0.5) notes.stocks = `${compact(funds)} in ETFs and funds, ${compact(single)} in single stocks`;
+  const altSum = includeAlts ? alts.reduce((t, m) => t + m.value, 0) : 0;
+  return `<h3 class="pg-title">By type${altSum > 0.5 ? ` <span class="muted small">(with ${compact(altSum)} you entered)</span>` : ''}</h3>${donutCore(slices, total, 'Investments by type', null, notes)}
+    ${alts.length ? `<label class="inv-alts small"><input type="checkbox" id="inv-alts"${includeAlts ? ' checked' : ''}> Include crypto and metals you entered</label>` : ''}`;
+}
+
+function classSelect(h: Holding) {
+  if (!h.ticker) return `<span class="muted small">${ASSET_CLASS_LABEL[classOf(h)]}</span>`;
+  const cur = classOf(h);
+  const mine = !!dash.asset_classes?.[h.ticker.toUpperCase()];
+  return `<select class="catsel clssel" data-ticker="${esc(h.ticker)}" aria-label="Type for ${esc(h.ticker)}" title="${mine ? 'Set by you' : `Guessed${h.type ? ` from Plaid: ${TYPE_LABEL[h.type] ?? h.type}` : ''}`}. Changes every ${esc(h.ticker)} position.">
+    ${ASSET_CLASS_ORDER.map((c) => `<option value="${c}"${c === cur ? ' selected' : ''}>${ASSET_CLASS_LABEL[c]}</option>`).join('')}</select>${h.type && TYPE_LABEL[h.type] && h.type !== 'equity' && h.type !== 'cash' ? ` <span class="muted small">${TYPE_LABEL[h.type]}</span>` : ''}`;
 }
 
 function spendingTabHtml() {
@@ -532,6 +597,8 @@ function wireAll(main: HTMLElement) {
   if (document.getElementById('monthly')) renderMonthly();
   if (document.getElementById('categories')) renderCategories();
   if (document.getElementById('holdings')) renderHoldings();
+  const ia = document.getElementById('inv-alts') as HTMLInputElement | null;
+  if (ia) ia.onchange = () => { includeAlts = ia.checked; localStorage.setItem('projector_inv_alts', ia.checked ? '1' : '0'); render(); };
   main.querySelectorAll<SVGPathElement>('.slice').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, el.dataset.tip ?? '')); el.addEventListener('mouseleave', hideTip); });
   if (document.getElementById('txns') && !parseRoute()?.kind.match(/account/)) renderTxns();
   if (document.getElementById('debtplan')) wireDebtPlan(main);
@@ -2177,7 +2244,7 @@ function renderCategories() {
 
 // ---------- cards, holdings ----------
 // Investments: one row per holding with a value (zero-value leftovers are hidden), sortable columns.
-const holdSort: { key: 'ticker' | 'name' | 'account' | 'quantity' | 'price' | 'value' | 'gain'; dir: 1 | -1 } = { key: 'value', dir: -1 };
+const holdSort: { key: 'ticker' | 'name' | 'cls' | 'account' | 'quantity' | 'price' | 'value' | 'gain'; dir: 1 | -1 } = { key: 'value', dir: -1 };
 function renderHoldings() {
   const el = document.getElementById('holdings');
   if (!el) return;
@@ -2185,6 +2252,7 @@ function renderHoldings() {
   const gainOf = (h: Holding) => (h.value != null && h.cost_basis != null ? h.value - h.cost_basis : null);
   const val = (h: Holding): string | number | null =>
     holdSort.key === 'ticker' ? (h.ticker ?? '').toLowerCase() : holdSort.key === 'name' ? (h.name ?? '').toLowerCase()
+    : holdSort.key === 'cls' ? ASSET_CLASS_ORDER.indexOf(classOf(h))
     : holdSort.key === 'account' ? (accts.get(h.account_id)?.name ?? '').toLowerCase()
     : holdSort.key === 'gain' ? gainOf(h) : (h[holdSort.key] as number | null);
   const list = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005).sort((x, y) => {
@@ -2199,6 +2267,7 @@ function renderHoldings() {
     const g = gainOf(h);
     const a = accts.get(h.account_id);
     return `<tr><td class="sym">${h.ticker ? `<a class="alink" href="#/holding/${encodeURIComponent(h.ticker)}">${esc(h.ticker)}</a>` : '—'}</td><td class="hname">${esc(h.name ?? '')}</td>
+      <td class="nowrap">${classSelect(h)}</td>
       <td class="muted small">${a ? `<a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>` : ''}</td>
       <td class="r num">${h.quantity != null ? h.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—'}</td>
       <td class="r num">${money(h.price)}</td><td class="r num">${money(h.value)}</td>
@@ -2206,13 +2275,18 @@ function renderHoldings() {
   });
   el.innerHTML = `<div class="sheet-head"><h2>Investments</h2><span class="muted small num">${list.length} holdings · ${money(total, 'USD', false)}</span></div>
     <div class="table-wrap"><table class="hold-table">
-    <thead><tr>${th('ticker', 'Symbol')}${th('name', 'Name')}${th('account', 'Account')}${th('quantity', 'Shares', true)}${th('price', 'Price', true)}${th('value', 'Value', true)}${th('gain', 'Gain or loss', true)}</tr></thead>
+    <thead><tr>${th('ticker', 'Symbol')}${th('name', 'Name')}${th('cls', 'Type')}${th('account', 'Account')}${th('quantity', 'Shares', true)}${th('price', 'Price', true)}${th('value', 'Value', true)}${th('gain', 'Gain or loss', true)}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
   el.querySelectorAll<HTMLButtonElement>('[data-hsort]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.hsort as typeof holdSort.key;
     if (holdSort.key === k) holdSort.dir = (holdSort.dir * -1) as 1 | -1;
-    else { holdSort.key = k; holdSort.dir = ['ticker', 'name', 'account'].includes(k) ? 1 : -1; }
+    else { holdSort.key = k; holdSort.dir = ['ticker', 'name', 'account', 'cls'].includes(k) ? 1 : -1; }
     renderHoldings();
+  }));
+  el.querySelectorAll<HTMLSelectElement>('.clssel').forEach((x) => (x.onchange = () => {
+    const t = x.dataset.ticker!;
+    const back = guessClass({ ticker: t, type: dash.holdings.find((h) => h.ticker === t)?.type ?? null } as Holding) === x.value;
+    mutate('/api/asset-class', 'POST', { ticker: t, class: back ? null : x.value }, `${t} counted as ${ASSET_CLASS_LABEL[x.value as AssetClass]}.`);
   }));
 }
 
