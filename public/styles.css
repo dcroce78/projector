@@ -863,3 +863,18 @@ td.nowrap { white-space: nowrap; }
 .own-key { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
 .own-key i { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
 .own-key .num { font-weight: 700; }
+/* What you own: labels inside the bar */
+.own-bar { height: 40px; gap: 2px; }
+.own-seg { position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 8px; color: #fff; }
+.own-seg.dark-ink { color: #10213a; }
+.own-lbl { display: grid; line-height: 1.15; white-space: nowrap; font-size: 12px; }
+.own-lbl b { font-weight: 700; }
+.own-lbl .num { font-size: 11.5px; opacity: .9; }
+.own-seg.tight .own-lbl { visibility: hidden; }
+.own-rest { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12.5px; }
+.own-rest[hidden], .own-rest .own-key[hidden] { display: none; }
+.own-eq { margin-top: 6px; }
+.own-legend { display: none; }
+.own-seg.short .own-lbl .v { display: none; }
+.own-seg { padding: 0; }
+.own-lbl { padding-left: 7px; }

@@ -599,6 +599,10 @@ function wireAll(main: HTMLElement) {
   if (document.getElementById('holdings')) renderHoldings();
   const ia = document.getElementById('inv-alts') as HTMLInputElement | null;
   if (ia) ia.onchange = () => { includeAlts = ia.checked; localStorage.setItem('projector_inv_alts', ia.checked ? '1' : '0'); render(); };
+  fitOwnLabels();
+  ownObs?.disconnect();
+  const ob = document.querySelector('.own-bar');
+  if (ob) { ownObs = new ResizeObserver(() => fitOwnLabels()); ownObs.observe(ob); }
   main.querySelectorAll<HTMLElement>('.own-seg').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, esc(el.dataset.tip ?? ''))); el.addEventListener('mouseleave', hideTip); });
   main.querySelectorAll<SVGPathElement>('.slice').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, el.dataset.tip ?? '')); el.addEventListener('mouseleave', hideTip); });
   if (document.getElementById('txns') && !parseRoute()?.kind.match(/account/)) renderTxns();
@@ -829,6 +833,30 @@ const OWN_ORDER: OwnKind[] = ['stocks', 'bonds', 'cash', 'crypto', 'metals', 're
 const OWN_LABEL: Record<OwnKind, string> = { ...ASSET_CLASS_LABEL, stocks: 'Stocks & funds', realestate: 'Real estate', vehicles: 'Vehicles', collectibles: 'Collectibles' };
 // Fixed per kind, in validated slot order so neighbours in the bar stay distinguishable.
 const OWN_COLOR: Record<OwnKind, string> = { ...ASSET_CLASS_COLOR, realestate: '#008a17', vehicles: '#6a4ce2', collectibles: '#ec4647' };
+// Dark text on light fills, white on dark ones (relative luminance).
+function inkOn(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3;
+}
+// Labels sit inside their segment when they fit; the ones that don't are listed under the bar, in the same order.
+function fitOwnLabels() {
+  const bar = document.querySelector<HTMLElement>('.own-bar');
+  const rest = document.querySelector<HTMLElement>('.own-rest');
+  if (!bar || !rest) return;
+  const tight = new Set<string>();
+  bar.querySelectorAll<HTMLElement>('.own-seg').forEach((seg) => {
+    seg.classList.remove('tight', 'short');
+    const lbl = seg.querySelector<HTMLElement>('.own-lbl')!;
+    const fits = () => lbl.scrollWidth <= seg.clientWidth - 12;
+    if (fits()) return;
+    seg.classList.add('short');   // drop the dollar amount, keep name and %
+    if (!fits()) { seg.classList.add('tight'); tight.add(seg.dataset.key!); }
+  });
+  rest.querySelectorAll<HTMLElement>('.own-key').forEach((k) => (k.hidden = !tight.has(k.dataset.key!)));
+  rest.hidden = tight.size === 0;
+}
+let ownObs: ResizeObserver | null = null;
+
 function ownMixHtml() {
   const sums = new Map<OwnKind, number>();
   const add = (k: OwnKind, v: number) => { if (v) sums.set(k, (sums.get(k) ?? 0) + v); };
@@ -848,7 +876,8 @@ function ownMixHtml() {
       : m.kind === 'crypto' ? 'crypto' : m.kind === 'metal' ? 'metals' : m.kind === 'other' ? 'other' : null;
     if (k) add(k, m.value);
   }
-  const parts = OWN_ORDER.filter((k) => (sums.get(k) ?? 0) >= 0.5).map((k) => [k, sums.get(k)!] as [OwnKind, number]);
+  // Biggest first; each kind keeps its own color wherever it lands.
+  const parts = OWN_ORDER.filter((k) => (sums.get(k) ?? 0) >= 0.5).map((k) => [k, sums.get(k)!] as [OwnKind, number]).sort((x, y) => y[1] - x[1]);
   const total = parts.reduce((t, p) => t + p[1], 0);
   if (!total || parts.length < 2) return '';
   // Home equity: real estate minus mortgages and home equity lines.
@@ -861,9 +890,11 @@ function ownMixHtml() {
   return `<div class="own-mix">
       <div class="own-head"><h3>What you own</h3><span class="num">${money(total, 'USD', false)}</span></div>
       <div class="own-bar" role="img" aria-label="${esc(`What you own by kind: ${parts.map(([k, v]) => `${OWN_LABEL[k]} ${pct(v)}`).join(', ')}`)}">
-        ${parts.map(([k, v]) => `<span class="own-seg" style="flex-grow:${v.toFixed(2)};background:${OWN_COLOR[k]}" data-tip="${esc(tipOf(k, v))}"></span>`).join('')}
+        ${parts.map(([k, v]) => `<span class="own-seg${inkOn(OWN_COLOR[k]) ? ' dark-ink' : ''}" style="flex-grow:${v.toFixed(2)};background:${OWN_COLOR[k]}" data-tip="${esc(tipOf(k, v))}" data-key="${k}">
+          <span class="own-lbl"><b>${OWN_LABEL[k]}</b><span class="num">${privacy ? '' : `<span class="v">${compact(v)} · </span>`}${esc(pct(v))}</span></span></span>`).join('')}
       </div>
-      <div class="own-legend">${parts.map(([k, v]) => `<span class="own-key"><i style="background:${OWN_COLOR[k]}"></i>${OWN_LABEL[k]} <span class="num">${compact(v)}</span> <span class="muted">${esc(pct(v))}</span>${k === 'realestate' && equity != null ? ` <span class="muted small">(${compact(equity)} equity)</span>` : ''}</span>`).join('')}</div>
+      <div class="own-rest" hidden>${parts.map(([k, v]) => `<span class="own-key" data-key="${k}"><i style="background:${OWN_COLOR[k]}"></i>${OWN_LABEL[k]} <span class="num">${privacy ? '' : `${compact(v)} `}<span class="muted">${esc(pct(v))}</span></span></span>`).join('')}</div>
+      ${equity != null ? `<div class="muted small own-eq">Real estate equity after mortgages: <span class="num">${money(equity, 'USD', false)}</span></div>` : ''}
     </div>`;
 }
 
