@@ -2359,6 +2359,7 @@ function renderCategories() {
 // ---------- cards, holdings ----------
 // Investments: one row per holding with a value (zero-value leftovers are hidden), sortable columns.
 const holdSort: { key: 'ticker' | 'name' | 'cls' | 'account' | 'quantity' | 'price' | 'value' | 'gain'; dir: 1 | -1 } = { key: 'value', dir: -1 };
+let holdPill = 'all';
 function renderHoldings() {
   const el = document.getElementById('holdings');
   if (!el) return;
@@ -2369,7 +2370,18 @@ function renderHoldings() {
     : holdSort.key === 'cls' ? ASSET_CLASS_ORDER.indexOf(classOf(h))
     : holdSort.key === 'account' ? (accts.get(h.account_id)?.name ?? '').toLowerCase()
     : holdSort.key === 'gain' ? gainOf(h) : (h[holdSort.key] as number | null);
-  const list = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005).sort((x, y) => {
+  // Filter pills: an asset class, or single stocks vs ETFs and funds.
+  const allHs = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005);
+  const pillTest: Record<string, (h: Holding) => boolean> = {
+    all: () => true,
+    single: (h) => h.type === 'equity',
+    funds: (h) => h.type === 'etf' || h.type === 'mutual fund',
+    ...Object.fromEntries(ASSET_CLASS_ORDER.map((c) => [c, (h: Holding) => classOf(h) === c])),
+  };
+  const pills: [string, string][] = [['all', 'All'], ...ASSET_CLASS_ORDER.map((c) => [c, ASSET_CLASS_LABEL[c]] as [string, string]), ['single', 'Single stocks'], ['funds', 'ETFs & funds']];
+  const shown = pills.filter(([k]) => k === 'all' || allHs.some(pillTest[k]));
+  if (!shown.some(([k]) => k === holdPill)) holdPill = 'all';
+  const list = allHs.filter(pillTest[holdPill]).sort((x, y) => {
     const a = val(x), b = val(y);
     if (a == null) return 1; if (b == null) return -1;
     return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b))) * holdSort.dir;
@@ -2387,10 +2399,13 @@ function renderHoldings() {
       <td class="r num">${money(h.price)}</td><td class="r num">${money(h.value)}</td>
       <td class="r num${g == null ? '' : g >= 0 ? ' in' : ' down'}">${g == null ? '—' : `${g >= 0 ? '+' : '−'}${money(Math.abs(g))}`}</td></tr>`;
   });
+  const pillHtml = (k: string, l: string) => { const n = allHs.filter(pillTest[k]).length; return `<button class="rchip${k === holdPill ? ' on' : ''}" data-hpill="${k}" aria-pressed="${k === holdPill}">${l} <span class="pill-n">${n}</span></button>`; };
   el.innerHTML = `<div class="sheet-head"><h2>Investments</h2><span class="muted small num">${list.length} holdings · ${money(total, 'USD', false)}</span></div>
+    <div class="hold-pills">${shown.filter(([k]) => k !== 'single' && k !== 'funds').map(([k, l]) => pillHtml(k, l)).join('')}${shown.some(([k]) => k === 'single' || k === 'funds') ? `<span class="pill-sep" aria-hidden="true"></span>${shown.filter(([k]) => k === 'single' || k === 'funds').map(([k, l]) => pillHtml(k, l)).join('')}` : ''}</div>
     <div class="table-wrap"><table class="hold-table">
     <thead><tr>${th('ticker', 'Symbol')}${th('name', 'Name')}${th('cls', 'Type')}${th('account', 'Account')}${th('quantity', 'Shares', true)}${th('price', 'Price', true)}${th('value', 'Value', true)}${th('gain', 'Gain or loss', true)}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
+  el.querySelectorAll<HTMLButtonElement>('[data-hpill]').forEach((b) => (b.onclick = () => { holdPill = b.dataset.hpill!; renderHoldings(); }));
   el.querySelectorAll<HTMLButtonElement>('[data-hsort]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.hsort as typeof holdSort.key;
     if (holdSort.key === k) holdSort.dir = (holdSort.dir * -1) as 1 | -1;

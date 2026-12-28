@@ -906,3 +906,8 @@ td.nowrap { white-space: nowrap; }
 .inv-pie .donut { width: 200px; height: 200px; }
 .inv-pie .d-legend { min-width: 220px; }
 @media (max-width: 560px) { .inv-pie .donut-wrap { flex-direction: column; align-items: stretch; } .seg { width: 100%; } .seg-b { flex: 1; padding: 6px 8px; } }
+/* Invest holdings: filter pills */
+.hold-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; }
+.hold-pills .rchip { font-size: 13px; padding: 4px 11px; }
+.pill-n { font-weight: 500; opacity: .65; margin-left: 2px; }
+.pill-sep { width: 1px; height: 20px; background: var(--rule); margin: 0 6px; }

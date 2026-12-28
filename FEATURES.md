@@ -30,7 +30,7 @@ One line per feature. Keep this list working; add to it when you add something (
 - Switch between "Investment accounts" and "Everything you own"; and between "By type" and "By account" (one donut, biggest first)
 - Totals: value, gain or loss, holdings and accounts (or investments and share invested for everything you own)
 - By type: stocks, bonds, cash, crypto, metals (ETFs counted by what they hold); everything you own adds real estate, vehicles, collectibles
-- Holdings table, sortable, with a Type you can change per ticker; ticker pages with a TradingView chart
+- Holdings table, sortable, with filter pills (each type, single stocks, ETFs & funds) and a Type you can change per ticker; ticker pages with a TradingView chart
 
 ## Activity
 - Transactions by month with search; change a merchant's category (applies to every transaction from it)
