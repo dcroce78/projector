@@ -1939,23 +1939,39 @@ const linksOf = (m: Manual): string[] => {
 // The primary loan is the one the schedule describes: the first one when you typed the starting
 // mortgage yourself, otherwise the first connected loan whose lender shares its terms.
 // A connected loan's own terms, when the lender shares them.
-function lenderTerms(ref: string) {
+// Some lenders leave out the start date but share the payoff date: then the start is the payoff date
+// minus the term (yours if you typed one, else the standard term that best fits today's balance).
+function lenderTerms(ref: string, yoursYears?: number) {
   if (!ref.startsWith('a:')) return null;
   const l = dash.liabilities.find((x) => x.account_id === ref.slice(2));
   const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
-  if (!l?.origination_principal_amount || rate == null || !l.origination_date) return null;
-  const yrs = l.maturity_date ? Math.round(monthsBetween(l.origination_date, l.maturity_date) / 12) : 30;
-  return { start: l.origination_principal_amount as number, rate: rate as number, years: Math.min(50, Math.max(1, yrs)), date: l.origination_date as string };
+  if (!l?.origination_principal_amount || rate == null) return null;
+  const P0 = l.origination_principal_amount as number;
+  if (l.origination_date) {
+    const yrs = l.maturity_date ? Math.round(monthsBetween(l.origination_date, l.maturity_date) / 12) : 30;
+    return { start: P0, rate: rate as number, years: Math.min(50, Math.max(1, yrs)), date: l.origination_date as string, dateGuessed: false };
+  }
+  if (!l.maturity_date) return null;
+  const startFor = (y: number) => { const d0 = toDate(l.maturity_date); d0.setMonth(d0.getMonth() - y * 12); return iso(d0); };
+  const bal = Math.max(0, dash.accounts.find((a) => a.account_id === ref.slice(2))?.current_balance ?? 0);
+  const fit = (y: number) => {
+    const r = rate / 1200, N = y * 12, pmt = amortPayment(P0, r, N), k = monthsBetween(startFor(y), todayIso());
+    return Math.abs((r ? P0 * Math.pow(1 + r, k) - (pmt * (Math.pow(1 + r, k) - 1)) / r : P0 - pmt * k) - bal);
+  };
+  const choices = (yoursYears ? [yoursYears] : [30, 25, 20, 15, 10]).filter((y) => startFor(y) < todayIso());
+  if (!choices.length) return null;
+  const years = choices.reduce((b, y) => (fit(y) < fit(b) ? y : b));
+  return { start: P0, rate: rate as number, years, date: startFor(years), dateGuessed: true };
 }
 // Field by field: what you typed wins, the lender fills the rest (including the loan's start date).
-function effectiveDetails(m: Manual): Details & { loan_date?: string; fromLender?: boolean; primary?: string } {
+function effectiveDetails(m: Manual): Details & { loan_date?: string; fromLender?: boolean; primary?: string; dateGuessed?: boolean } {
   const d: Details = { ...(m.details ?? {}) };
   const links = linksOf(m);
   for (const ref of links) {
-    const t = lenderTerms(ref);
+    const t = lenderTerms(ref, d.loan_years);
     if (!t) continue;
     return { ...d, loan_start: d.loan_start ?? t.start, loan_rate: d.loan_rate ?? t.rate, loan_years: d.loan_years ?? t.years, loan_date: t.date,
-      fromLender: d.loan_start == null, primary: ref };
+      fromLender: d.loan_start == null, primary: ref, dateGuessed: t.dateGuessed };
   }
   if (d.loan_start == null && d.purchase_price != null && d.down_payment != null) return { ...d, loan_start: Math.max(0, d.purchase_price - d.down_payment), primary: links[0] };
   return { ...d, primary: links[0] };
@@ -2050,7 +2066,7 @@ function ownedModuleHtml(m: Manual) {
     chart = `<div class="owned-chart"><h3>${home ? 'Mortgage' : 'Loan'}: plan vs. you</h3>
       ${msg}<p class="muted small" style="margin:0 0 4px">From ${money(sched.L0, 'USD', false)} in ${monthYear(new Date(sched.t0))} to ${money(now, 'USD', false)} today: ${money(Math.max(0, sched.L0 - now), 'USD', false)} paid off.</p>
       ${timeChartHtml(planSeries, 'Loan balance: the original plan, your estimated path and today’s pace')}
-      <p class="muted small nw-note">The plan is the loan’s amount, rate and term. Your path before today is estimated${loan ? ', ending at today’s real balance' : ''}.</p></div>`;
+      <p class="muted small nw-note">The plan is the loan’s amount, rate and term.${d.dateGuessed ? ` Your lender doesn’t share the start date, so it’s estimated as ${monthYear(new Date(sched.t0))}: a ${d.loan_years}-year loan ending when the lender says it does. Type the term under Edit if that’s wrong.` : ''} Your path before today is estimated${loan ? ', ending at today’s real balance' : ''}.</p></div>`;
   } else if (P && d.purchase_date && (noLoan || !loans.length) && yrs && yrs > 0.1) {
     const kNow = yrs * 12;
     const gap = sched && loan ? loan.bal - sched.balNow : 0;
@@ -2177,7 +2193,7 @@ function wireLinks(root: HTMLElement) {
 
 function detailsFormHtml(m: Manual, d: Details) {
   const home = m.kind === 'home', car = m.kind === 'car';
-  const lt = linksOf(m).map(lenderTerms).find(Boolean) ?? null;   // shown as hints; blank boxes use them
+  const lt = linksOf(m).map((r) => lenderTerms(r)).find(Boolean) ?? null;   // shown as hints; blank boxes use them
   const f = (name: string, label: string, val: unknown, attrs: string) => `<label class="df"><span>${label}</span><input name="${name}" ${attrs} value="${val ?? ''}"></label>`;
   return `<form class="details-form">
     <div class="df-row">
