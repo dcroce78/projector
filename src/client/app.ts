@@ -439,7 +439,6 @@ function overviewTabHtml() {
       <aside class="col-side">
         <section class="sheet side" id="recent">${recentHtml()}</section>
         <section class="sheet side" id="credit">${creditUsageHtml()}</section>
-        <section class="sheet side" id="loans">${loansHtml()}</section>
       </aside>
     </div>`;
 }
@@ -596,6 +595,7 @@ function spendingTabHtml() {
 
 // Wires whatever is on the page; each part only runs if its section exists.
 function wireAll(main: HTMLElement) {
+  wireRateAsk(main);
   main.querySelectorAll<HTMLButtonElement>('[data-hide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.hide!)}`, 'PATCH', { hidden: true })));
   main.querySelectorAll<HTMLButtonElement>('[data-unhide]').forEach((x) => (x.onclick = () => mutate(`/api/accounts/${encodeURIComponent(x.dataset.unhide!)}`, 'PATCH', { hidden: false })));
   const sh = document.getElementById('toggle-hidden');
@@ -621,10 +621,6 @@ function wireAll(main: HTMLElement) {
   if (document.getElementById('holdings')) renderHoldings();
   main.querySelectorAll<HTMLButtonElement>('[data-inv-scope]').forEach((b) => (b.onclick = () => { invScope = b.dataset.invScope as typeof invScope; localStorage.setItem('projector_inv_scope', invScope); render(); }));
   main.querySelectorAll<HTMLButtonElement>('[data-inv-group]').forEach((b) => (b.onclick = () => { invGroup = b.dataset.invGroup as typeof invGroup; localStorage.setItem('projector_inv_group', invGroup); render(); }));
-  fitOwnLabels();
-  ownObs?.disconnect();
-  const ob = document.querySelector('.own-bar');
-  if (ob) { ownObs = new ResizeObserver(() => fitOwnLabels()); ownObs.observe(ob); }
   main.querySelectorAll<HTMLElement>('.own-seg').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, esc(el.dataset.tip ?? ''))); el.addEventListener('mouseleave', hideTip); });
   main.querySelectorAll<SVGPathElement>('.slice').forEach((el) => { el.addEventListener('mousemove', (e) => showTip(e, el.dataset.tip ?? '')); el.addEventListener('mouseleave', hideTip); });
   if (document.getElementById('txns') && !parseRoute()?.kind.match(/account/)) renderTxns();
@@ -855,29 +851,6 @@ const OWN_ORDER: OwnKind[] = ['stocks', 'bonds', 'cash', 'crypto', 'metals', 're
 const OWN_LABEL: Record<OwnKind, string> = { ...ASSET_CLASS_LABEL, stocks: 'Stocks & funds', realestate: 'Real estate', vehicles: 'Vehicles', collectibles: 'Collectibles' };
 // Fixed per kind, in validated slot order so neighbours in the bar stay distinguishable.
 const OWN_COLOR: Record<OwnKind, string> = { ...ASSET_CLASS_COLOR, realestate: '#008a17', vehicles: '#6a4ce2', collectibles: '#ec4647' };
-// Dark text on light fills, white on dark ones (relative luminance).
-function inkOn(hex: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.3;
-}
-// Labels sit inside their segment when they fit; the ones that don't are listed under the bar, in the same order.
-function fitOwnLabels() {
-  const bar = document.querySelector<HTMLElement>('.own-bar');
-  const rest = document.querySelector<HTMLElement>('.own-rest');
-  if (!bar || !rest) return;
-  const tight = new Set<string>();
-  bar.querySelectorAll<HTMLElement>('.own-seg').forEach((seg) => {
-    seg.classList.remove('tight', 'short');
-    const lbl = seg.querySelector<HTMLElement>('.own-lbl')!;
-    const fits = () => lbl.scrollWidth <= seg.clientWidth - 12;
-    if (fits()) return;
-    seg.classList.add('short');   // drop the dollar amount, keep name and %
-    if (!fits()) { seg.classList.add('tight'); tight.add(seg.dataset.key!); }
-  });
-  rest.querySelectorAll<HTMLElement>('.own-key').forEach((k) => (k.hidden = !tight.has(k.dataset.key!)));
-  rest.hidden = tight.size === 0;
-}
-let ownObs: ResizeObserver | null = null;
 
 // Everything you own, by kind. Brokerage accounts are split by their holdings (same rules as Invest).
 function ownSums() {
@@ -919,10 +892,9 @@ function ownMixHtml() {
   return `<div class="own-mix">
       <div class="own-head"><h3>What you own</h3><span class="num">${money(total, 'USD', false)}</span></div>
       <div class="own-bar" role="img" aria-label="${esc(`What you own by kind: ${parts.map(([k, v]) => `${OWN_LABEL[k]} ${pct(v)}`).join(', ')}`)}">
-        ${parts.map(([k, v]) => `<span class="own-seg${inkOn(OWN_COLOR[k]) ? ' dark-ink' : ''}" style="flex-grow:${v.toFixed(2)};background:${OWN_COLOR[k]}" data-tip="${esc(tipOf(k, v))}" data-key="${k}">
-          <span class="own-lbl"><b>${OWN_LABEL[k]}</b><span class="num">${privacy ? '' : `<span class="v">${compact(v)} · </span>`}${esc(pct(v))}</span></span></span>`).join('')}
+        ${parts.map(([k, v]) => `<span class="own-seg" style="flex-grow:${v.toFixed(2)};background:${OWN_COLOR[k]}" data-tip="${esc(tipOf(k, v))}"></span>`).join('')}
       </div>
-      <div class="own-rest" hidden>${parts.map(([k, v]) => `<span class="own-key" data-key="${k}"><i style="background:${OWN_COLOR[k]}"></i>${OWN_LABEL[k]} <span class="num">${privacy ? '' : `${compact(v)} `}<span class="muted">${esc(pct(v))}</span></span></span>`).join('')}</div>
+      <div class="own-keys">${parts.map(([k, v]) => `<div class="own-k"><i style="background:${OWN_COLOR[k]}"></i><span class="own-kn">${OWN_LABEL[k]}</span><span class="own-kv num">${privacy ? '' : compact(v)}</span><span class="own-kp num muted">${esc(pct(v))}</span></div>`).join('')}</div>
       ${equity != null ? `<div class="muted small own-eq">Real estate equity after mortgages: <span class="num">${money(equity, 'USD', false)}</span></div>` : ''}
     </div>`;
 }
@@ -1172,7 +1144,8 @@ function debtFreeCardHtml() {
   const head = `<div class="sheet-head"><h2>Debt plan</h2><a class="textbtn small" href="#/debt">Details</a></div>`;
   if (!debts.length) return `${head}<p class="muted">No debts. Nothing to plan.</p>`;
   const missing = debts.filter((d) => d.apr == null || d.min == null);
-  if (missing.length) return `${head}<p class="muted small" style="margin:0 0 10px">Set the missing rate or payment for ${missing.map((d) => `<strong>${esc(d.name)}</strong>`).join(', ')} to see your goals.</p><a class="btn small primary" href="#/debt">Open Debt plan</a>`;
+  if (missing.length) return `${head}<p class="muted small" style="margin:0 0 10px">Set the missing rate or payment to see your goals.</p>
+    ${missing.map((d) => `<div class="kv"><span class="kv-l">${esc(d.name)}<span class="kv-s num">${money(d.balance, 'USD', false)}</span></span><span class="miss-btns">${d.apr == null ? `<button class="btn small primary" data-edit-apr="${esc(d.kind)}:${esc(d.id)}">Set rate</button>` : ''}${d.min == null ? ` <button class="btn small primary" data-edit-min="${esc(d.kind)}:${esc(d.id)}">Set payment</button>` : ''}</span></div>`).join('')}`;
   const av = simulate(debts, debtExtra, 'avalanche'), sn = simulate(debts, debtExtra, 'snowball');
   const r = av.interest <= sn.interest ? av : sn;
   // The card leads with what to pay down now; the only date shown is debt-free except mortgages.
@@ -1283,6 +1256,11 @@ function wireDebtRows(main: HTMLElement, redraw?: () => void) {
     if (c.checked) debtOff.delete(id); else debtOff.add(id);
     debtRedraw();
   }));
+  wireRateAsk(main);
+}
+
+// "Set rate" / "Set payment" buttons, on the Debt tab and the Overview's Debt plan card.
+function wireRateAsk(main: HTMLElement) {
   const ask = (attr: 'data-edit-apr' | 'data-edit-min', label: string, field: 'apr' | 'min') => main.querySelectorAll<HTMLButtonElement>(`[${attr}]`).forEach((b) => (b.onclick = () => {
     const [kind, id] = (b.getAttribute(attr) ?? '').split(/:(.*)/s);
     const v = prompt(label, '');
@@ -2433,38 +2411,6 @@ function cardTerms(a: Account): string[] {
     l.next_payment_due_date && (a.current_balance ?? 0) > 0 ? `due ${fmtDue(l.next_payment_due_date)}` : '',
     l.is_overdue ? '<span class="u-word u-high">⚠ Overdue</span>' : '',
   ].filter(Boolean);
-}
-
-// Loans: connected loan accounts (with Plaid's loan details when the bank shares them) plus ones you entered.
-function loansHtml() {
-  const items = itemById();
-  const connected = dash.accounts.filter((a) => a.type === 'loan');
-  const manual = dash.manual.filter((m) => m.kind === 'loan');
-  // Biggest balance first, connected and hand-entered loans together.
-  const rows = [
-    ...connected.map((a) => {
-      const l = dash.liabilities.find((x) => x.account_id === a.account_id);
-      const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
-      // Next payment due (mortgage: next_monthly_payment; other loans: next_payment_amount). Not the last payment.
-      const pay = l?.next_monthly_payment ?? l?.next_payment_amount ?? l?.minimum_payment_amount;
-      const k = loanKindOf(a);
-      const inst = items.get(a.item_id)?.institution_name;
-      const bits = [rate != null ? `<strong class="num">${rate}%</strong>` : '', pay != null ? `${money(pay)}/mo` : '', l?.next_payment_due_date ? `due ${fmtDue(l.next_payment_due_date)}` : ''].filter(Boolean);
-      return { bal: a.current_balance ?? 0, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}${linkMark(`a:${a.account_id}`)}</span>
-        <div class="acct-main"><div class="l1"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</div>
-          <div class="l2 muted small">${loanKindSelect('data-loan-acct', a.account_id, k)}${inst ? ` · ${esc(inst)}` : ''}</div>
-          ${bits.length ? `<div class="l2 muted small">${bits.join(' · ')}</div>` : ''}</div>
-        <span class="num">${money(a.current_balance, 'USD', false)}</span></div>` };
-    }),
-    ...manual.map((m) => {
-      const k = manualLoanKind(m);
-      return { bal: m.value, html: `<div class="lrow"><span class="micon lg">${LOAN_ICONS[k]}${linkMark(`m:${m.id}`)}</span><div class="acct-main"><div class="l1"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div>
-        <div class="l2 muted small">${loanKindSelect('data-loan-manual', m.id, k)} · entered by you</div></div><span class="num">${money(m.value, 'USD', false)}</span></div>` };
-    }),
-  ].sort((x, y) => y.bal - x.bal).map((r) => r.html);
-  const total = connected.reduce((t, a) => t + (a.current_balance ?? 0), 0) + manual.reduce((t, m) => t + m.value, 0);
-  return `<div class="side-head"><h2 class="side-title">Loans</h2>${rows.length ? `<span class="num">${money(total, 'USD', false)}</span>` : ''}</div>
-    ${rows.join('') || '<p class="muted small" style="margin:0">No loans yet. Connect your lender with <strong>+ Connect</strong>, or use <strong>+ Add debt</strong> under Debts to enter one by hand.</p>'}`;
 }
 
 function wireCredit() {
