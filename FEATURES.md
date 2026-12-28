@@ -9,6 +9,7 @@ One line per feature. Keep this list working; add to it when you add something (
 - Privacy mode hides amounts, account names, last-4 digits and addresses
 - Optional password (`APP_PASSWORD`); bank tokens encrypted on disk
 - CSV export of transactions and accounts
+- Color themes from the palette button in the top bar: Classic, Dark, Forest, Plum, Graphite (remembered per browser)
 
 ## Overview
 - Net worth with history chart (show/hide, 1M–All ranges), assets and debts totals
@@ -29,6 +30,7 @@ One line per feature. Keep this list working; add to it when you add something (
   - Home and vehicle pages list their loans in one place (balance, Unlink, total, then Add a loan); vehicles show mileage at the top; everything about a thing you own is edited at the top of its page (value, rename, delete, loan type); blank mortgage boxes use the lender's numbers
   - Home and vehicle summary: equity headline with a yours/owed bar, then Purchase (price, down payment you can type or price minus the mortgage, gain) and Mortgage (payment, principal and interest paid, payoff and schedule) as simple rows
   - Mortgage paid-down chart on a home (from the loan's start to today's real balance); green link badges on the Overview mark loans and the homes or vehicles they're linked to
+  - Home loan chart: the plan when the loan started vs. your path (estimated before today) and the rest at today's pace, with how far ahead or behind you are
   - Vehicle and other things you own: purchase price and date (and a linked loan for vehicles) giving the gain or loss and equity
 
 ## Cash flow

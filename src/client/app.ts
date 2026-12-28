@@ -2,6 +2,7 @@
 // Plaid rules followed here: the browser only ever holds the link_token (and the public_token
 // in transit); every Plaid API call happens on the server.
 
+import { mountThemeMenu, themeColor } from './theme.ts';
 import { detectStreams, project, iso, toDate, CADENCE_DAYS, type Stream, type Cadence, type Projected } from './recurring.ts';
 
 // ---------- Plaid Link types (the CDN script cannot be bundled) ----------
@@ -1395,10 +1396,11 @@ function netWorthHistory(): NwPoint[] {
 }
 
 const NW_SERIES = [
-  { key: 'net', label: 'Net worth', color: '#0b2545', width: 2.5 },
+  { key: 'net', label: 'Net worth', color: 'theme', width: 2.5 },   // 'theme' = the theme's chart ink
   { key: 'assets', label: 'Assets', color: '#00b894', width: 2 },
   { key: 'debts', label: 'Debts', color: '#f47230', width: 2 },
 ] as const;
+const seriesColor = (c: string) => (c === 'theme' ? themeColor('--chart-ink', '#0b2545') : c);
 
 function renderNetWorthChart() {
   const el = document.getElementById('nw-chart');
@@ -1435,9 +1437,9 @@ function renderNetWorthChart() {
   const fmtD = (d: string, yr = false) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(yr ? { year: 'numeric' } : {}) });
   const xl = `<text x="${padL}" y="${H - 4}">${fmtD(data[0].date)}</text><text x="${W - padR}" y="${H - 4}" text-anchor="end">${fmtD(data[data.length - 1].date)}</text>`;
   const netPts = data.map((p, i) => `${x(i).toFixed(1)},${y(p.net).toFixed(1)}`);
-  const area = nwShow.net ? `<defs><linearGradient id="nwfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b2545" stop-opacity=".16"/><stop offset="1" stop-color="#0b2545" stop-opacity="0"/></linearGradient></defs>
+  const area = nwShow.net ? `<defs><linearGradient id="nwfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${seriesColor('theme')}" stop-opacity=".16"/><stop offset="1" stop-color="${seriesColor('theme')}" stop-opacity="0"/></linearGradient></defs>
     <path d="M${netPts.join('L')}L${x(data.length - 1).toFixed(1)},${H - padB}L${padL},${H - padB}Z" fill="url(#nwfill)"/>` : '';
-  const lines = area + shown.map((s) => `<path d="${data.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.key]).toFixed(1)}`).join('')}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
+  const lines = area + shown.map((s) => `<path d="${data.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[s.key]).toFixed(1)}`).join('')}" fill="none" stroke="${seriesColor(s.color)}" stroke-width="${s.width}" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
   const last = data[data.length - 1], first = data[0];
   const change = last.net - first.net;
   const span = nwRange === 'ALL' ? 'Since ' + fmtD(first.date, true) : 'Past ' + ({ '1M': 'month', '3M': '3 months', '6M': '6 months', '1Y': 'year' } as Record<string, string>)[nwRange];
@@ -1445,13 +1447,13 @@ function renderNetWorthChart() {
   const changeTxt = `<text class="nw-change-txt" x="${W - padR - 2}" y="${H - padB - 6}" text-anchor="end"><tspan class="nw-change-span">${span}: </tspan><tspan class="${change >= 0 ? 'up' : 'down'}">${change >= 0 ? '▲' : '▼'} ${money(Math.abs(change), 'USD', false)}</tspan></text>`;
   el.innerHTML = `
     <div class="nw-top">
-      <div class="nw-legend" role="group" aria-label="Lines to show">${NW_SERIES.map((s) => `<button class="nw-key${nwShow[s.key] ? ' on' : ''}" data-key="${s.key}" aria-pressed="${nwShow[s.key]}"><i style="background:${s.color}"></i>${s.label}</button>`).join('')}</div>
+      <div class="nw-legend" role="group" aria-label="Lines to show">${NW_SERIES.map((s) => `<button class="nw-key${nwShow[s.key] ? ' on' : ''}" data-key="${s.key}" aria-pressed="${nwShow[s.key]}"><i style="background:${seriesColor(s.color)}"></i>${s.label}</button>`).join('')}</div>
       ${hideBtn}
     </div>
     <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Net worth, assets and debts from ${fmtD(first.date, true)} to ${fmtD(last.date, true)}. ${span}: ${change >= 0 ? 'up' : 'down'} ${money(Math.abs(change), 'USD', false)}">
       ${grid}${xl}${lines}${changeTxt}
       <line class="nw-cross" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"/>
-      ${shown.map((s) => `<circle class="nw-dot" data-k="${s.key}" r="3.5" fill="${s.color}" stroke="#fff" stroke-width="2" visibility="hidden"/>`).join('')}
+      ${shown.map((s) => `<circle class="nw-dot" data-k="${s.key}" r="3.5" fill="${seriesColor(s.color)}" stroke="${themeColor('--sheet', '#fff')}" stroke-width="2" visibility="hidden"/>`).join('')}
       <rect class="nw-hit" x="${padL}" y="${padT}" width="${W - padL - padR}" height="${H - padT - padB}" fill="transparent"/>
     </svg>
     <div class="nw-ranges" role="group" aria-label="Time range">${chips}</div>`;
@@ -1474,7 +1476,7 @@ function renderNetWorthChart() {
     const p = data[i];
     cross.setAttribute('x1', String(x(i))); cross.setAttribute('x2', String(x(i))); cross.setAttribute('visibility', 'visible');
     dots.forEach((d) => { d.setAttribute('cx', String(x(i))); d.setAttribute('cy', String(y(p[d.dataset.k as 'net']))); d.setAttribute('visibility', 'visible'); });
-    showTip(e, `<strong>${fmtD(p.date, true)}</strong><br>${shown.map((s) => `<span style="color:${s.color}">●</span> ${s.label}: ${money(p[s.key], 'USD', false)}`).join('<br>')}`);
+    showTip(e, `<strong>${fmtD(p.date, true)}</strong><br>${shown.map((s) => `<span style="color:${seriesColor(s.color)}">●</span> ${s.label}: ${money(p[s.key], 'USD', false)}`).join('<br>')}`);
   });
   hit.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); });
 }
@@ -1548,7 +1550,7 @@ function lineChartHtml(points: ChartPt[], color: string, label: string) {
     <path d="M${pts.join('L')}L${x(points.length - 1).toFixed(1)},${H - padB}L${padL},${H - padB}Z" fill="${color}" fill-opacity=".08"/>
     ${estPath}${realPath}${estLabel}
     <line class="nw-cross" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"/>
-    <circle class="nw-dot" r="3.5" fill="${color}" stroke="#fff" stroke-width="2" visibility="hidden"/>
+    <circle class="nw-dot" r="3.5" fill="${color}" stroke="${themeColor('--sheet', '#fff')}" stroke-width="2" visibility="hidden"/>
     <rect class="nw-hit" x="${padL}" y="${padT}" width="${W - padL - padR}" height="${H - padT - padB}" fill="transparent"/></svg>`;
 }
 
@@ -1568,6 +1570,51 @@ function wireLineChart(svg: SVGSVGElement | null, points: ChartPt[]) {
     showTip(me, `<strong>${new Date(points[i].date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</strong><br>${money(points[i].v)}${points[i].est ? ' <span style="opacity:.7">(estimated)</span>' : ''}`);
   });
   svg.querySelector('.nw-hit')!.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+}
+
+// Several lines over time on one axis (say a plan and what really happened). Each series:
+// points as { t: epoch ms, v }, a color, optional dash. Hover shows every line's value that day.
+type TimeSeries = { label: string; pts: { t: number; v: number }[]; color: string; dash?: string; width?: number };
+function timeChartHtml(series: TimeSeries[], label: string) {
+  const live = series.filter((x) => x.pts.length > 1);
+  if (!live.length) return '';
+  const W = 640, H = 300, padL = 56, padR = 6, padT = 8, padB = 20;
+  const ts = live.flatMap((x) => x.pts.map((p) => p.t)), vs = live.flatMap((x) => x.pts.map((p) => p.v));
+  const t0 = Math.min(...ts), t1 = Math.max(...ts);
+  let lo = Math.min(0, ...vs), hi = Math.max(...vs);
+  const step = niceStep(hi - lo || 1);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step || step;
+  const x = (t: number) => padL + ((W - padL - padR) * (t - t0)) / (t1 - t0 || 1);
+  const y = (v: number) => padT + ((H - padT - padB) * (hi - v)) / (hi - lo);
+  let grid = '';
+  for (let v = lo; v <= hi + 0.001; v += step) grid += `<line class="gridline" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 5}" y="${y(v) + 4}" text-anchor="end">${axisLabel(v)}</text>`;
+  const yr = (t: number) => String(new Date(t).getFullYear());
+  const paths = live.map((sr) => `<path d="M${sr.pts.map((p) => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('L')}" fill="none" stroke="${sr.color}" stroke-width="${sr.width ?? 2.5}"${sr.dash ? ` stroke-dasharray="${sr.dash}"` : ''} stroke-linejoin="round"/>`).join('');
+  const legend = live.map((sr) => `<span><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke="${sr.color}" stroke-width="2.5"${sr.dash ? ` stroke-dasharray="${sr.dash}"` : ''}/></svg>${esc(sr.label)}</span>`).join('');
+  return `<div class="tc-legend">${legend}</div><svg class="acct-chart time-chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)}" data-t0="${t0}" data-t1="${t1}" data-padl="${padL}" data-padr="${padR}" data-w="${W}">
+    ${grid}<text x="${padL}" y="${H - 4}">${yr(t0)}</text><text x="${W - padR}" y="${H - 4}" text-anchor="end">${yr(t1)}</text>
+    <line class="gridline" x1="${x(Date.now())}" x2="${x(Date.now())}" y1="${padT}" y2="${H - padB}" stroke-dasharray="2 3"/><text class="est-label" x="${x(Date.now()) + 4}" y="${padT + 12}">today</text>
+    ${paths}<line class="nw-cross" x1="0" x2="0" y1="${padT}" y2="${H - padB}" visibility="hidden"/>
+    <rect class="nw-hit" x="${padL}" y="${padT}" width="${W - padL - padR}" height="${H - padT - padB}" fill="transparent"/></svg>`;
+}
+function wireTimeChart(svg: SVGSVGElement | null, series: TimeSeries[]) {
+  if (!svg) return;
+  const t0 = Number(svg.dataset.t0), t1 = Number(svg.dataset.t1), padL = Number(svg.dataset.padl), padR = Number(svg.dataset.padr), W = Number(svg.dataset.w);
+  const cross = svg.querySelector<SVGLineElement>('.nw-cross')!;
+  const hit = svg.querySelector('.nw-hit')!;
+  hit.addEventListener('mousemove', (e: Event) => {
+    const me = e as MouseEvent, r = svg.getBoundingClientRect();
+    const sx = ((me.clientX - r.left) / r.width) * svg.viewBox.baseVal.width;
+    const t = t0 + ((sx - padL) / (W - padL - padR)) * (t1 - t0);
+    cross.setAttribute('x1', String(sx)); cross.setAttribute('x2', String(sx)); cross.setAttribute('visibility', 'visible');
+    const rows = series.map((sr) => {
+      if (!sr.pts.length || t < sr.pts[0].t - 2.6e9 || t > sr.pts[sr.pts.length - 1].t + 2.6e9) return '';
+      const p = sr.pts.reduce((b, q) => (Math.abs(q.t - t) < Math.abs(b.t - t) ? q : b));
+      return `<span style="color:${sr.color}">●</span> ${esc(sr.label)}: ${money(p.v, 'USD', false)}`;
+    }).filter(Boolean);
+    showTip(me, `<strong>${new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</strong><br>${rows.join('<br>')}`);
+  });
+  hit.addEventListener('mouseleave', () => { hideTip(); cross.setAttribute('visibility', 'hidden'); });
 }
 
 // ---------- loans: payoff estimate and estimated history ----------
@@ -1824,7 +1871,7 @@ function cardModuleHtml(a: Account) {
   const in12 = amortPayment(bal, r, 12);
   const stmt = l?.last_statement_balance;
   return `<section class="sheet"><div class="sheet-head"><h2>Paying it off</h2><span class="muted small">${apr != null ? `${apr}% APR${a.apr_override != null ? ' (yours)' : ''}` : 'No APR shared: set one on the Debt tab'}</span></div>
-    ${stmt && stmt > 0 && l?.next_payment_due_date ? `<p class="card-tip">Pay the statement balance, <strong class="num">${money(stmt)}</strong>, by ${fmtDue(l.next_payment_due_date)} and new purchases won’t be charged interest.</p>` : ''}
+    ${stmt && stmt > 0 && l?.next_payment_due_date ? `<p class="card-tip good">Pay the statement balance, <strong class="num">${money(stmt)}</strong>, by ${fmtDue(l.next_payment_due_date)} and new purchases won’t be charged interest.</p>` : ''}
     <div class="tiles2 scen-grid">
       ${scen(`Minimum only, ${money(min, 'USD', false)}/mo${minEst ? ' (estimated)' : ''}`, min)}
       ${scen(`Minimum + $100, ${money(min + 100, 'USD', false)}/mo`, min + 100)}
@@ -1856,6 +1903,7 @@ type Details = { purchase_price?: number; purchase_date?: string; loan_start?: n
 let editingDetails = false;
 let editingValue = false;  // the value box at the top of a thing you own
 let ownedPts: ChartPt[] = [];
+let planSeries: TimeSeries[] = [];
 
 // The loan you linked to it (a connected loan account or one you entered).
 function linkedLoan(ref?: string): { bal: number; name: string; href: string } | null {
@@ -1978,20 +2026,31 @@ function ownedModuleHtml(m: Manual) {
   // (bent to land on the linked loan's real balance). Estimated, so dashed.
   let chart = '';
   if (sched && sched.k > 1) {
-    // Mortgage paid down: the schedule from the loan's start, bent to land on today's real balance.
-    const gap = loan ? loan.bal - sched.balNow : 0;
-    const pts: ChartPt[] = [];
-    for (let k = 0; k < sched.k; k += 1) {
-      const dt = new Date(sched.t0); dt.setMonth(dt.getMonth() + k);
-      pts.push({ date: iso(dt), v: Math.max(0, sched.balAt(k) + gap * (k / sched.k)), est: true });
-    }
+    // The plan when the loan started vs. what really happened, then the rest at today's pace.
     const now = loan ? loan.bal : sched.balNow;
-    pts.push({ date: todayIso(), v: now });
-    ownedPts = thin(pts);
-    chart = `<div class="owned-chart"><h3>${home ? 'Mortgage' : 'Loan'} paid down since ${monthYear(new Date(sched.t0))}</h3>
-      <p class="muted small" style="margin:0 0 4px">From ${money(sched.L0, 'USD', false)} to ${money(now, 'USD', false)}: ${money(Math.max(0, sched.L0 - now), 'USD', false)} paid off.</p>
-      ${lineChartHtml(ownedPts, '#b42318', 'Loan balance')}
-      <p class="muted small nw-note">Estimated from the loan’s amount, rate and term${loan ? ', ending at today’s real balance' : ''}.</p></div>`;
+    const gap = now - sched.balNow;             // below zero = ahead of the plan
+    const at = (k: number) => { const d0 = new Date(sched.t0); d0.setMonth(d0.getMonth() + k); return d0.getTime(); };
+    const plan = Array.from({ length: sched.N + 1 }, (_, k) => ({ t: at(k), v: sched.balAt(k) }));
+    const you = Array.from({ length: Math.floor(sched.k) + 1 }, (_, k) => ({ t: at(k), v: Math.max(0, sched.balAt(k) + gap * (k / sched.k)) }));
+    you.push({ t: Date.now(), v: now });
+    const ahead: { t: number; v: number }[] = [{ t: Date.now(), v: now }];
+    for (let b = now, k = 1; b > 0 && k <= 600; k++) { b = Math.max(0, b * (1 + sched.r) - sched.pmt); const d0 = new Date(); d0.setMonth(d0.getMonth() + k); ahead.push({ t: d0.getTime(), v: b }); }
+    planSeries = [
+      { label: 'Plan when the loan started', pts: plan, color: themeColor('--ink-3', '#8a93a3'), dash: '6 5', width: 2 },
+      { label: 'You (estimated before today)', pts: you, color: themeColor('--own', '#008a17') },
+      { label: 'At your pace', pts: ahead, color: themeColor('--own', '#008a17'), dash: '2 4', width: 2 },
+    ];
+    // How far ahead: the plan month that matches today's balance.
+    const kMatch = plan.findIndex((p) => p.v <= now);
+    const monthsAhead = kMatch >= 0 ? kMatch - sched.k : 0;
+    const msg = -gap > 500 && monthsAhead >= 1
+      ? `<p class="card-tip good">You’re <strong>${money(-gap, 'USD', false)}</strong> ahead of the original plan, about <strong>${spanText(monthsAhead)}</strong> early. Nice work.</p>`
+      : gap > 500 ? `<p class="card-tip">You’re ${money(gap, 'USD', false)} behind the original plan. Extra payments close the gap fastest early on.</p>`
+      : '<p class="card-tip good">Right on plan.</p>';
+    chart = `<div class="owned-chart"><h3>${home ? 'Mortgage' : 'Loan'}: plan vs. you</h3>
+      ${msg}<p class="muted small" style="margin:0 0 4px">From ${money(sched.L0, 'USD', false)} in ${monthYear(new Date(sched.t0))} to ${money(now, 'USD', false)} today: ${money(Math.max(0, sched.L0 - now), 'USD', false)} paid off.</p>
+      ${timeChartHtml(planSeries, 'Loan balance: the original plan, your estimated path and today’s pace')}
+      <p class="muted small nw-note">The plan is the loan’s amount, rate and term. Your path before today is estimated${loan ? ', ending at today’s real balance' : ''}.</p></div>`;
   } else if (P && d.purchase_date && (noLoan || !loans.length) && yrs && yrs > 0.1) {
     const kNow = yrs * 12;
     const gap = sched && loan ? loan.bal - sched.balNow : 0;
@@ -2150,7 +2209,8 @@ function wireOwnedModule(root: HTMLElement, m: Manual) {
     editingDetails = false;
     mutate(`/api/manual/${m.id}`, 'PATCH', { details }, 'Saved.');
   };
-  wireLineChart(root.querySelector<SVGSVGElement>('.owned-chart .acct-chart'), ownedPts);
+  wireLineChart(root.querySelector<SVGSVGElement>('.owned-chart .acct-chart:not(.time-chart)'), ownedPts);
+  wireTimeChart(root.querySelector<SVGSVGElement>('.owned-chart .time-chart'), planSeries);
   wireLinks(root);
 }
 
@@ -2240,7 +2300,7 @@ function renderDetailPage(r: Route) {
     <div class="row-2">
       <section class="sheet"><div class="sheet-head"><h2>Balance over time</h2>
         <div class="nw-ranges" role="group" aria-label="Time range">${(Object.keys(ranges) as (keyof typeof ranges)[]).map((k) => `<button class="rchip${k === acctRange ? ' on' : ''}" data-arange="${k}">${k === 'ALL' ? 'All' : k}</button>`).join('')}</div></div>
-        ${lineChartHtml(pts, debt ? '#b42318' : '#0b2545', `${aName(a)} balance`)}
+        ${lineChartHtml(pts, debt ? themeColor('--alert', '#b42318') : themeColor('--chart-ink', '#0b2545'), `${aName(a)} balance`)}
         ${loanHist ? `<p class="muted small nw-note">${dash.liabilities.find((x) => x.account_id === a.account_id)?.origination_date ? 'Dashed: estimated from the loan’s start date, amount, rate and term, ending at today’s real balance.' : 'Dashed: estimated backward from today’s balance using the rate and your payments (your lender doesn’t share the start date).'}</p>` : a.type === 'investment' ? '<p class="muted small nw-note">Investment history isn’t available, so this shows today’s value.</p>' : ''}</section>
       <section class="sheet">${a.type === 'loan' ? payoffHtml(a) : ''}<h2 style="margin-bottom:10px">Details</h2>${factsHtml(a)}</section>
     </div>
@@ -2979,6 +3039,7 @@ function bankMenuHtml() {
 async function boot() {
   $('#add-bank-btn').onclick = openLink;
   $('#refresh-btn').onclick = () => sync();
+  mountThemeMenu($('#theme-menu'), () => render());
   window.addEventListener('hashchange', () => { txMonth = 'all'; txnLimit = 100; editingName = false; editingDetails = false; editingValue = false; render(); window.scrollTo(0, 0); });
   const pb = $<HTMLButtonElement>('#privacy-btn');
   const showPrivacy = () => {

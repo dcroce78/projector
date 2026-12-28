@@ -1,0 +1,59 @@
+/* Themes. The default ("Classic") lives in :root in styles.css.
+   To add a theme: copy a block below, give it a new data-theme name, change the colors,
+   and add one line to THEMES in src/client/theme.ts. Only set the variables listed in
+   :root; never style individual components here. */
+
+/* Dark: chosen steps, not an inverted light theme. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0d131d;
+  --sheet: #151d2a;
+  --sheet-2: #1c2636;
+  --rule: #283447;
+  --ink: #e7ecf3;
+  --ink-2: #a5afbf;
+  --ink-3: #78849a;
+  --navy: #2f6fd6;
+  --navy-2: #3d7fe6;
+  --bar: #0a101a;
+  --navy-ink: #8fb8ff;
+  --blue: #4c95ec;
+  --blue-hover: #6aa8f0;
+  --in: #3ccf6e;
+  --in-bg: #12301f;
+  --alert: #ff6b5e;
+  --alert-bg: #3a1716;
+  --bill: #ff8a7e;
+  --bill-bg: #3a1c19;
+  --note-bg: #352a0e;
+  --note-ink: #f3d68b;
+  --tint: #1e2c44;
+  --track: #2c384c;
+  --good-bg: #13301f;
+  --own: #2fb14f;
+  --chart-ink: #cfe0ff;
+}
+
+/* Forest: deep green brand. */
+:root[data-theme="forest"] {
+  --navy: #14532d;
+  --navy-2: #1d6b3c;
+  --tint: #eaf4ed;
+  --chart-ink: #14532d;
+}
+
+/* Plum: deep purple brand. */
+:root[data-theme="plum"] {
+  --navy: #3b1d5a;
+  --navy-2: #52307a;
+  --tint: #f1ecf8;
+  --chart-ink: #3b1d5a;
+}
+
+/* Graphite: neutral near-black brand. */
+:root[data-theme="graphite"] {
+  --navy: #1f2329;
+  --navy-2: #373d47;
+  --tint: #eceef2;
+  --chart-ink: #1f2329;
+}

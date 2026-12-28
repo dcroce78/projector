@@ -28,3 +28,10 @@ requests. Follow these rules on every change.
 - Mac, Windows and Linux: npm scripts must not rely on shell-only commands (`cp`, `mkdir -p`, `rm`);
   use Node for file work.
 - Check UI changes on a desktop width and a phone width.
+
+## Colors and themes
+
+- Use the color variables in `:root` (`public/styles.css`) for every color; don't hard-code hex values in
+  new CSS. Charts drawn in script read theme colors with `themeColor()` from `src/client/theme.ts`.
+- Themes are blocks of those variables in `public/themes.css`, listed in `THEMES` in `src/client/theme.ts`.
+  To add a theme, add a block there and one line to the list. Check new UI in Classic and Dark.
