@@ -11,7 +11,10 @@ Plaid and your server.
 
 ## Run your own copy
 
-You need Docker and a Plaid account with **Production** access (your real banks).
+You need a Plaid account with **Production** access (your real banks) and one of:
+
+- **Docker** (recommended): Docker Desktop on Mac or Windows, or Docker Engine on Linux.
+- **Node.js 22.5 or newer**, if you'd rather not use Docker (see [Without Docker](#without-docker)).
 
 1. **Set up Plaid.** Sign up or log in at the [Plaid Dashboard](https://dashboard.plaid.com/overview) and
    request **Production** access. Plaid asks for a company profile (for personal use, your own name is fine)
@@ -20,23 +23,58 @@ You need Docker and a Plaid account with **Production** access (your real banks)
 2. **Copy your keys.** Open [Developers → Keys](https://dashboard.plaid.com/developers/keys) and copy your
    `client_id` and your **Production** secret.
 3. **Get the code and configure it.**
+   Mac or Linux (Terminal):
    ```sh
    git clone https://github.com/dcroce78/projector.git && cd projector
    cp .env.example .env
    chmod 600 .env
    ```
+   Windows (PowerShell):
+   ```powershell
+   git clone https://github.com/dcroce78/projector.git; cd projector
+   Copy-Item .env.example .env
+   ```
+   No git? Download the ZIP from GitHub (**Code → Download ZIP**), unzip it and open a terminal in that folder.
    Edit `.env` and fill in `PLAID_CLIENT_ID` and `PLAID_SECRET`. Setting `APP_PASSWORD` is recommended.
 4. **Start it.**
    ```sh
    docker compose up -d --build
    ```
    Open http://localhost:9012, or http://<server-ip>:9012 from another machine.
-5. **Add your bank.** Click **+ Add connection** and sign in to your bank in Plaid's window.
+5. **Add your bank.** Click **+ Connect** and sign in to your bank in Plaid's window.
 
 **Bank missing from the list?** Big banks that sign you in on their own site (Chase, Citi, Bank of America,
 Wells Fargo, …) only appear once Plaid enables them for your account. Check the OAuth institutions page in
 the Plaid Dashboard; some need extra steps (Chase requires a security questionnaire) and approval can take
 a while.
+
+### Without Docker
+
+Works the same on Mac, Windows and Linux with Node.js 22.5+ ([nodejs.org](https://nodejs.org)):
+
+```sh
+npm install
+npm run build
+npm start
+```
+
+Then open http://localhost:9012. Your database and key are kept in the `data/` folder next to the code.
+
+## Your data stays yours (read this before contributing)
+
+This repository is **public**. The app is built so personal data never lands in it:
+
+- **Never commit** `.env` (your Plaid keys), the `data/` folder (database, `encryption.key`, bank tokens),
+  or anything else with real account details. `.gitignore` already excludes these; don't override it.
+- **No personal details in code or docs:** no real merchant names from your history, bank or lender
+  account names, addresses, balances, IP addresses or server paths. Use made-up examples.
+- **Screenshots** for issues or the README must be taken with **Privacy mode** on (the eye button).
+- **Your own settings** (categories you assign, hidden accounts, rates, manual assets) live in your
+  database, not in files. The built-in merchant list in `src/server/merchants.ts` holds only
+  well-known national chains and services.
+- **Before you push**, check `git status` and `git diff` for anything personal.
+
+AI coding agents working on this repo must follow the same rules.
 
 ## Good to know
 

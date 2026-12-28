@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Self-hosted personal finance dashboard powered by your own Plaid account",
   "scripts": {
-    "build": "mkdir -p public/fonts && cp node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2 public/fonts/ && esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/server.js && esbuild src/client/app.ts --bundle --format=esm --target=es2020 --minify --outfile=public/app.js",
+    "build": "node -e \"const f=require('fs');f.mkdirSync('public/fonts',{recursive:true});f.copyFileSync('node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2','public/fonts/geist-latin-wght-normal.woff2')\" && esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/server.js && esbuild src/client/app.ts --bundle --format=esm --target=es2020 --minify --outfile=public/app.js",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "typecheck": "tsc --noEmit"
   },
