@@ -1852,7 +1852,7 @@ function investModuleHtml(a: Account) {
 }
 
 // ---------- things you own: purchase, and for a home, the mortgage ----------
-type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string };
+type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string; loan_links?: string[] };
 let editingDetails = false;
 let ownedPts: ChartPt[] = [];
 
@@ -1882,14 +1882,25 @@ function mortgageSchedule(d: Details & { loan_date?: string }) {
 
 // What you typed wins; when the linked loan is a connected account, the lender's own terms
 // (original amount, rate, start and end dates) fill in whatever you left blank.
-function effectiveDetails(m: Manual): Details & { loan_date?: string; fromLender?: boolean } {
-  const d: Details = { ...(m.details ?? {}) };
-  if (!d.loan_link?.startsWith('a:') || d.loan_start) return d;
-  const l = dash.liabilities.find((x) => x.account_id === d.loan_link!.slice(2));
-  const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
-  if (!l?.origination_principal_amount || rate == null || !l.origination_date) return d;
-  const yrs = l.maturity_date ? Math.round(monthsBetween(l.origination_date, l.maturity_date) / 12) : 30;
-  return { ...d, loan_start: l.origination_principal_amount, loan_rate: d.loan_rate ?? rate, loan_years: d.loan_years ?? Math.min(50, Math.max(1, yrs)), loan_date: l.origination_date, fromLender: true };
+// The loans on a home or car (any number; a loan belongs to one place at most). Older saves kept one in loan_link.
+const linksOf = (m: Manual): string[] => {
+  const d = m.details ?? {};
+  return [...new Set([...(d.loan_links ?? []), ...(d.loan_link && d.loan_link !== 'none' ? [d.loan_link] : [])])];
+};
+// The primary loan is the one the schedule describes: the first one when you typed the starting
+// mortgage yourself, otherwise the first connected loan whose lender shares its terms.
+function effectiveDetails(m: Manual): Details & { loan_date?: string; fromLender?: boolean; primary?: string } {
+  const d: Details & { primary?: string } = { ...(m.details ?? {}) };
+  const links = linksOf(m);
+  if (d.loan_start) return { ...d, primary: links[0] };
+  for (const ref of links.filter((x) => x.startsWith('a:'))) {
+    const l = dash.liabilities.find((x) => x.account_id === ref.slice(2));
+    const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
+    if (!l?.origination_principal_amount || rate == null || !l.origination_date) continue;
+    const yrs = l.maturity_date ? Math.round(monthsBetween(l.origination_date, l.maturity_date) / 12) : 30;
+    return { ...d, loan_start: l.origination_principal_amount, loan_rate: d.loan_rate ?? rate, loan_years: d.loan_years ?? Math.min(50, Math.max(1, yrs)), loan_date: l.origination_date, fromLender: true, primary: ref };
+  }
+  return d;
 }
 
 // Loans that could be on a home or car, best match first (mortgages for a home, auto loans for a car).
@@ -1906,9 +1917,11 @@ function ownedModuleHtml(m: Manual) {
   if (m.kind === 'loan') return loanLinkHtml(`m:${m.id}`, m.value, manualLoanKind(m));
   const d = effectiveDetails(m);
   const home = m.kind === 'home', car = m.kind === 'car';
-  const hasAny = d.purchase_price != null || d.purchase_date || d.loan_start || d.loan_link;
+  const links = linksOf(m);
+  const hasAny = d.purchase_price != null || d.purchase_date || d.loan_start || d.loan_link || links.length;
   const title = home ? 'Purchase and mortgage' : car ? 'Purchase and loan' : 'Purchase';
-  if (editingDetails || !hasAny) return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2>${hasAny ? '' : '<span class="muted small">Optional</span>'}</div>${detailsFormHtml(m, d)}</section>`;
+  const ask = home || car ? linkAskHtml(m, links) : '';
+  if (editingDetails || !hasAny) return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2>${hasAny ? '' : '<span class="muted small">Optional</span>'}</div>${ask}${detailsFormHtml(m, d)}</section>`;
 
   const V = m.value, P = d.purchase_price ?? null;
   const yrs = d.purchase_date ? (Date.now() - toDate(d.purchase_date).getTime()) / (365.25 * 86_400_000) : null;
@@ -1919,15 +1932,20 @@ function ownedModuleHtml(m: Manual) {
     const perYr = yrs && yrs >= 1 && V > 0 ? (Math.pow(V / P, 1 / yrs) - 1) * 100 : null;
     tiles.push(tileM(ch >= 0 ? 'Gained in value' : 'Lost in value', signed(ch), `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%${perYr != null ? `, ${perYr >= 0 ? '+' : '−'}${Math.abs(perYr).toFixed(1)}% a year` : ''}`, ch >= 0 ? 'in' : 'down'));
   }
-  const loan = linkedLoan(d.loan_link);
-  const noLoan = d.loan_link === 'none';
+  const loans = links.map((ref) => ({ ref, ...linkedLoan(ref)! })).filter((x) => x.name);
+  const loan = loans.find((x) => x.ref === d.primary) ?? null;   // the one the schedule describes
+  // No loan linked (and no starting mortgage typed in) = paid off or bought outright.
+  const noLoan = !loans.length && !(m.details ?? {}).loan_start;
   const sched = noLoan ? null : mortgageSchedule(d);
-  const bal = noLoan ? 0 : loan?.bal ?? sched?.balNow ?? null;
+  // Everything owed on it: every linked loan, or the schedule's estimate when none is linked.
+  const bal = noLoan ? 0 : loans.length ? loans.reduce((t, x) => t + x.bal, 0) : sched?.balNow ?? null;
   if (sched && P && !d.fromLender) tiles.push(tileM('Down payment', money(Math.max(0, P - sched.L0), 'USD', false), `${Math.round((Math.max(0, P - sched.L0) / P) * 100)}% of the price`));
   if (bal != null) {
-    tiles.push(noLoan ? tileM(home ? 'Mortgage' : 'Loan', 'None', 'Paid off or bought outright')
-      : tileM(home ? 'Mortgage balance' : 'Loan balance', money(bal, 'USD', false), loan ? `<a class="alink" href="${loan.href}">${esc(loan.name)}</a>` : 'Estimated from the schedule'));
-    tiles.push(tileM('Equity', money(V - bal, 'USD', false), V > 0 ? `${Math.round(((V - bal) / V) * 100)}% of the value` : '', V - bal >= 0 ? '' : 'down'));
+    if (noLoan && (home || car)) tiles.push(tileM(home ? 'Mortgage' : 'Loan', 'Paid off', 'No loan linked'));
+    else if (!loans.length) tiles.push(tileM(home ? 'Mortgage balance' : 'Loan balance', money(bal, 'USD', false), 'Estimated from the schedule'));
+    for (const x of loans) tiles.push(tileM(loanLabelOf(x.ref), money(x.bal, 'USD', false), `<a class="alink" href="${x.href}">${esc(x.name)}</a> · <button class="textbtn small quiet-link" data-unlink-ref="${esc(x.ref)}" data-owner="${m.id}">Unlink</button>`));
+    if (loans.length > 1) tiles.push(tileM('Owed in all', money(bal, 'USD', false), `${loans.length} loans`));
+    tiles.push(tileM('Equity', money(V - bal, 'USD', false), V > 0 ? `${Math.round(((V - bal) / V) * 100)}% of the value${loans.length > 1 ? ', after all loans' : ''}` : '', V - bal >= 0 ? '' : 'down'));
   }
   if (sched) {
     tiles.push(tileM('Monthly principal and interest', money(sched.pmt), `${d.loan_rate}% for ${d.loan_years ?? 30} years${d.fromLender ? ', from your lender' : ''}`));
@@ -1943,7 +1961,7 @@ function ownedModuleHtml(m: Manual) {
   // Equity over time: value drawn as a straight line from what you paid, the loan by its schedule
   // (bent to land on the linked loan's real balance). Estimated, so dashed.
   let chart = '';
-  if (P && d.purchase_date && (sched || noLoan || !d.loan_link) && yrs && yrs > 0.1) {
+  if (P && d.purchase_date && (sched || noLoan || !loans.length) && loans.length <= 1 && yrs && yrs > 0.1) {
     const kNow = yrs * 12;
     const gap = sched && loan ? loan.bal - sched.balNow : 0;
     const pts: ChartPt[] = [];
@@ -1960,62 +1978,88 @@ function ownedModuleHtml(m: Manual) {
     chart = `<div class="owned-chart"><h3 class="h3s">${sched || loan ? 'Equity' : 'Value'} since you bought it</h3>${lineChartHtml(ownedPts, '#008a17', 'Equity')}
       <p class="muted small nw-note">Estimated: value grows in a straight line from what you paid to today’s value${sched ? ', and the mortgage follows its schedule' : ''}.</p></div>`;
   }
-  const ask = (home || car) && !d.loan_link ? linkAskHtml(m) : '';
   return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2><button class="textbtn small" data-edit-details>Edit</button></div>
     ${ask}<div class="owned-grid${chart ? '' : ' solo'}"><div class="tiles2 owned-tiles">${tiles.join('')}</div>${chart}</div></section>`;
 }
 
-// ---------- linking a loan and what it paid for (stored on the home or car as loan_link) ----------
-const ownersOf = (ref: string) => dash.manual.filter((x) => (x.kind === 'home' || x.kind === 'car') && x.details?.loan_link === ref);
+// ---------- linking loans to what they paid for (stored on the home or car as loan_links) ----------
+const ownerOf = (ref: string) => dash.manual.find((x) => (x.kind === 'home' || x.kind === 'car') && linksOf(x).includes(ref)) ?? null;
+const loanLabelOf = (ref: string) => {
+  const a = ref.startsWith('a:') ? dash.accounts.find((x) => x.account_id === ref.slice(2)) : null;
+  const mm = ref.startsWith('m:') ? dash.manual.find((x) => x.id === Number(ref.slice(2))) : null;
+  return LOAN_KIND_LABEL[a ? loanKindOf(a) : mm ? manualLoanKind(mm) : 'other'];
+};
 
-// On a home or car with no loan chosen yet: pick one in a click, or say there isn't one.
-function linkAskHtml(m: Manual) {
-  const opts = loanChoices(m);
-  return `<form class="link-ask" data-link-owner="${m.id}"><span>${m.kind === 'home' ? 'Is there a mortgage on it?' : 'Is there a loan on it?'}</span>
-    ${opts.length ? `<select name="ref" aria-label="Loan">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select><button class="btn small primary">Link</button>` : ''}
-    <button type="button" class="btn small ghost" data-no-loan="${m.id}">${m.kind === 'home' ? 'No mortgage' : 'No loan'}</button></form>`;
+// On a home or car: add a loan (any number), or say there isn't one. Loans already on
+// another home or vehicle are marked; picking one asks before moving it.
+function linkAskHtml(m: Manual, links: string[]) {
+  const opts = loanChoices(m).filter(([v]) => !links.includes(v));
+  if (!opts.length && links.length) return '';
+  const label = (v: string, l: string) => { const o = ownerOf(v); return o ? `${l}, on ${mName(o)}` : l; };
+  return `<form class="link-ask" data-link-owner="${m.id}"><span>${links.length ? 'Add another loan' : m.kind === 'home' ? 'Is there a mortgage on it?' : 'Is there a loan on it?'}</span>
+    ${opts.length ? `<select name="ref" aria-label="Loan">${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(label(v, l))}</option>`).join('')}</select><button class="btn small primary">Link</button>` : ''}
+    ${links.length ? '' : '<span class="muted small">None linked counts as paid off.</span>'}</form>`;
 }
 
 // On a loan (connected or entered): what it paid for, and what that means together.
 function loanLinkHtml(ref: string, bal: number, kind: LoanKind) {
-  const owners = ownersOf(ref);
-  if (!owners.length) {
+  const p = ownerOf(ref);
+  if (!p) {
     const want = kind === 'mortgage' || kind === 'heloc' ? 'home' : kind === 'auto' ? 'car' : null;
-    const cands = dash.manual.filter((x) => (x.kind === 'home' || x.kind === 'car') && (!x.details?.loan_link || x.details.loan_link === 'none'))
+    const cands = dash.manual.filter((x) => x.kind === 'home' || x.kind === 'car')
       .sort((x, y) => Number(y.kind === want) - Number(x.kind === want));
     if (!cands.length) return want ? `<section class="sheet"><h2 style="margin-bottom:6px">What it pays for</h2><p class="muted small" style="margin:0">Add the ${want === 'home' ? 'home' : 'vehicle'} on the Overview (+ Add asset) and link it here to see equity and how much is paid off.</p></section>` : '';
     return `<section class="sheet"><h2 style="margin-bottom:10px">What it pays for</h2>
       <form class="link-ask" data-link-loan="${esc(ref)}"><span>Link it to</span><select name="owner" aria-label="Home or vehicle">${cands.map((x) => `<option value="${x.id}">${esc(mName(x))}</option>`).join('')}</select><button class="btn small primary">Link</button>
       <span class="muted small">to see equity and how much is paid off on both pages.</span></form></section>`;
   }
-  const p = owners[0];
   const d = effectiveDetails(p);
-  const sched = mortgageSchedule(d);
+  // The schedule describes the primary loan only; for a second loan (say a home equity line) it doesn't apply.
+  const sched = d.primary === ref ? mortgageSchedule(d) : null;
   const V = p.value;
+  const others = linksOf(p).filter((x) => x !== ref).map((x) => linkedLoan(x)).filter(Boolean) as { bal: number }[];
+  const owed = bal + others.reduce((t, x) => t + x.bal, 0);
   const tiles = [
     tileM(p.kind === 'home' ? 'Home value' : 'Vehicle value', money(V, 'USD', false), 'Your estimate'),
-    tileM('Equity', money(V - bal, 'USD', false), V > 0 ? `${Math.round(((V - bal) / V) * 100)}% of the value` : '', V - bal >= 0 ? '' : 'down'),
-    V > 0 ? tileM('Loan-to-value', `${Math.round((bal / V) * 100)}%`, p.kind === 'home' ? (bal / V <= 0.8 ? 'At or under 80%: PMI can usually come off' : 'Over 80%: lenders may require PMI') : '') : '',
+    others.length ? tileM('Owed on it in all', money(owed, 'USD', false), `This and ${others.length} other loan${others.length > 1 ? 's' : ''}`) : '',
+    tileM('Equity', money(V - owed, 'USD', false), V > 0 ? `${Math.round(((V - owed) / V) * 100)}% of the value${others.length ? ', after all loans' : ''}` : '', V - owed >= 0 ? '' : 'down'),
+    V > 0 ? tileM(others.length ? 'Combined loan-to-value' : 'Loan-to-value', `${Math.round((owed / V) * 100)}%`, p.kind === 'home' ? (owed / V <= 0.8 ? 'At or under 80%: PMI can usually come off' : 'Over 80%: lenders may require PMI') : '') : '',
     sched ? tileM('Principal paid so far', money(Math.max(0, sched.L0 - bal), 'USD', false), `${Math.round((Math.max(0, sched.L0 - bal) / sched.L0) * 100)}% of ${money(sched.L0, 'USD', false)}`, 'in') : '',
     sched ? tileM('Interest paid so far', money(sched.interestSoFar, 'USD', false), 'Estimated from the schedule') : '',
   ].join('');
-  return `<section class="sheet"><div class="sheet-head"><h2>${p.kind === 'home' ? 'The home' : 'The vehicle'}: <a class="alink" href="#/item/${p.id}">${esc(mName(p))}</a>${owners.length > 1 ? ` <span class="muted small">+${owners.length - 1} more</span>` : ''}</h2>
-    <button class="textbtn small quiet-link" data-unlink="${p.id}">Unlink</button></div>
+  return `<section class="sheet"><div class="sheet-head"><h2>${p.kind === 'home' ? 'The home' : 'The vehicle'}: <a class="alink" href="#/item/${p.id}">${esc(mName(p))}</a></h2>
+    <button class="textbtn small quiet-link" data-unlink-ref="${esc(ref)}" data-owner="${p.id}">Unlink</button></div>
     <div class="tiles2">${tiles}</div>
-    ${sched ? '' : `<p class="muted small" style="margin:10px 0 0">Add the starting loan amount and rate on <a class="alink" href="#/item/${p.id}">its page</a> to see how much is paid off.</p>`}</section>`;
+    ${sched || d.primary ? '' : `<p class="muted small" style="margin:10px 0 0">Add the starting loan amount and rate on <a class="alink" href="#/item/${p.id}">its page</a> to see how much is paid off.</p>`}</section>`;
 }
 
 function wireLinks(root: HTMLElement) {
-  const save = (id: string | number, ref: string | null, msg: string) => mutate(`/api/manual/${id}`, 'PATCH', { details: { loan_link: ref } }, msg);
-  root.querySelectorAll<HTMLFormElement>('[data-link-owner]').forEach((f) => (f.onsubmit = (e) => { e.preventDefault(); save(f.dataset.linkOwner!, String(new FormData(f).get('ref')), 'Linked.'); }));
-  root.querySelectorAll<HTMLFormElement>('[data-link-loan]').forEach((f) => (f.onsubmit = (e) => { e.preventDefault(); save(String(new FormData(f).get('owner')), f.dataset.linkLoan!, 'Linked.'); }));
-  root.querySelectorAll<HTMLButtonElement>('[data-no-loan]').forEach((b) => (b.onclick = () => save(b.dataset.noLoan!, 'none', 'Saved: no loan.')));
-  root.querySelectorAll<HTMLButtonElement>('[data-unlink]').forEach((b) => (b.onclick = () => save(b.dataset.unlink!, null, 'Unlinked.')));
+  const byId = (id: string | number) => dash.manual.find((x) => x.id === Number(id))!;
+  const put = (m: Manual, links: string[], msg?: string) => api(`/api/manual/${m.id}`, { method: 'PATCH', body: { details: { loan_links: links.length ? links : null, loan_link: null } } }).then(() => msg && toast(msg));
+  // A loan belongs to one home or vehicle: linking one that's elsewhere asks first, then moves it.
+  const link = async (owner: Manual, ref: string) => {
+    const cur = ownerOf(ref);
+    if (cur && cur.id === owner.id) return;
+    try {
+      if (cur) {
+        if (!confirm(`${linkedLoan(ref)?.name ?? 'This loan'} is already linked to ${mName(cur)}. A loan can only be on one home or vehicle.\n\nMove it to ${mName(owner)}?`)) return;
+        await put(cur, linksOf(cur).filter((x) => x !== ref));
+      }
+      await put(owner, [...linksOf(owner), ref], cur ? `Moved to ${mName(owner)}.` : 'Linked.');
+    } catch (e: any) { toast(e.message, true); }
+    await refreshAll();
+  };
+  root.querySelectorAll<HTMLFormElement>('[data-link-owner]').forEach((f) => (f.onsubmit = (e) => { e.preventDefault(); link(byId(f.dataset.linkOwner!), String(new FormData(f).get('ref'))); }));
+  root.querySelectorAll<HTMLFormElement>('[data-link-loan]').forEach((f) => (f.onsubmit = (e) => { e.preventDefault(); link(byId(String(new FormData(f).get('owner'))), f.dataset.linkLoan!); }));
+  root.querySelectorAll<HTMLButtonElement>('[data-unlink-ref]').forEach((b) => (b.onclick = async () => {
+    const m = byId(b.dataset.owner!);
+    try { await put(m, linksOf(m).filter((x) => x !== b.dataset.unlinkRef), 'Unlinked.'); } catch (e: any) { toast(e.message, true); }
+    await refreshAll();
+  }));
 }
 
 function detailsFormHtml(m: Manual, d: Details) {
   const home = m.kind === 'home', car = m.kind === 'car';
-  const loans: [string, string][] = [['none', 'No loan (paid off or bought outright)'], ...loanChoices(m)];
   const f = (name: string, label: string, val: unknown, attrs: string) => `<label class="df"><span>${label}</span><input name="${name}" ${attrs} value="${val ?? ''}"></label>`;
   return `<form class="details-form">
     <div class="df-row">
@@ -2023,11 +2067,10 @@ function detailsFormHtml(m: Manual, d: Details) {
       ${f('purchase_date', 'When you bought it', d.purchase_date, `type="date" max="${todayIso()}"`)}
     </div>
     ${home ? `<div class="df-row">
-      ${f('loan_start', 'Mortgage at the start', d.loan_start, `type="number" min="0" step="any" placeholder="${d.loan_link?.startsWith('a:') ? 'From your lender if blank' : '$'}"`)}
+      ${f('loan_start', 'Mortgage at the start', d.loan_start, `type="number" min="0" step="any" placeholder="${linksOf(m).some((x) => x.startsWith('a:')) ? 'From your lender if blank' : '$'}"`)}
       ${f('loan_rate', 'Interest rate %', d.loan_rate, 'type="number" min="0" max="99" step="0.001" placeholder="e.g. 6.5"')}
       ${f('loan_years', 'Term in years', d.loan_years ?? '', 'type="number" min="1" max="50" step="1" placeholder="30"')}
     </div>` : ''}
-    ${home || car ? `<label class="df"><span>${home ? 'Mortgage on it' : 'Loan on it'}</span><select name="loan_link"><option value="">Not set</option>${loans.map(([v, l]) => `<option value="${esc(v)}"${v === d.loan_link ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
     <div class="df-actions"><button class="btn small primary">Save</button>${editingDetails ? '<button type="button" class="btn small ghost" data-cancel-details>Cancel</button>' : ''}
       <span class="muted small">${home ? 'Fill in what you know. Projector works out equity, the schedule and interest from it; you don’t need past payments.' : 'Fill in what you know; Projector shows how its value has changed.'}</span></div>
   </form>`;
@@ -2043,7 +2086,7 @@ function wireOwnedModule(root: HTMLElement, m: Manual) {
     e.preventDefault();
     const fd = new FormData(form), details: Record<string, unknown> = {};
     for (const k of ['purchase_price', 'loan_start', 'loan_rate', 'loan_years']) if (fd.has(k)) { const v = String(fd.get(k)).trim(); details[k] = v === '' ? null : Number(v); }
-    for (const k of ['purchase_date', 'loan_link']) if (fd.has(k)) { const v = String(fd.get(k)); details[k] = v || null; }
+    for (const k of ['purchase_date']) if (fd.has(k)) { const v = String(fd.get(k)); details[k] = v || null; }
     editingDetails = false;
     mutate(`/api/manual/${m.id}`, 'PATCH', { details }, 'Saved.');
   };

@@ -25,7 +25,7 @@ One line per feature. Keep this list working; add to it when you add something (
   - Credit card: payoff at the minimum, minimum + $100, or within a year, plus a statement-balance tip
   - Investment account: gain or loss, cash waiting to invest, a by-type donut and its own holdings table
   - Home: purchase price and date, starting mortgage, rate and term, plus a linked mortgage account, giving appreciation, down payment, equity, the schedule, interest so far, payoff date and an equity chart
-  - Link a loan to a home or vehicle from either page (or mark it "no loan / paid off"); both pages then show equity, loan-to-value, and principal and interest paid so far. A connected loan's own terms fill in whatever you left blank
+  - Link loans to a home or vehicle from either page, any number per property (a loan belongs to one property; picking one that's elsewhere asks before moving it). No loan linked counts as paid off. Both pages show each loan, the total owed, equity, combined loan-to-value, and principal and interest paid so far. A connected loan's own terms fill in whatever you left blank
   - Vehicle and other things you own: purchase price and date (and a linked loan for vehicles) giving the gain or loss and equity
 
 ## Cash flow
