@@ -17,8 +17,9 @@ One line per feature. Keep this list working; add to it when you add something (
 - "What you own" bar by kind (biggest first) with home equity after mortgages
 - Coming up: next 7 days of expected bills and income
 - Debt plan card with two goals (debt-free except mortgages, completely debt-free)
-- Sidebar: last 48 hours (category pills), credit card usage (limits, APR, minimums, due dates, editable limit), loans
+- Sidebar: last 48 hours (category pills), credit card usage (limits, APR, due dates, editable limit), loans
 - Account, item and holding detail pages with balance history; loan payoff estimate and pay-more scenarios
+- Credit card detail page: set or change the minimum payment (yours overrides the bank's; used by the Debt plan)
 
 ## Cash flow
 - Two-month bill calendar (today highlighted, past days muted), click a day for details

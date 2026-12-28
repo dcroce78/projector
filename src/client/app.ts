@@ -1723,19 +1723,26 @@ function factsHtml(a: Account) {
     add('Credit limit', lim ? `${money(lim)}${a.credit_limit == null ? ' (yours)' : ''}` : null);
     add('Available credit', lim ? money(Math.max(0, lim - Math.max(0, a.current_balance ?? 0))) : null);
     add('Used', lim ? `${Math.round((Math.max(0, a.current_balance ?? 0) / lim) * 100)}%` : null);
+    // Minimum payment: yours wins over the bank's. Used by the Debt plan.
+    const bankMin = dash.liabilities.find((x) => x.account_id === a.account_id && x.kind === 'credit')?.minimum_payment_amount ?? null;
+    rows.push(['Minimum payment', editingMin === a.account_id
+      ? `<form class="min-form" data-acct="${esc(a.account_id)}"><input type="number" name="min" min="0" step="0.01" value="${a.min_override ?? bankMin ?? ''}" aria-label="Minimum payment" placeholder="e.g. 35" required><button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-min>Cancel</button></form>`
+      : `${a.min_override != null ? `${money(a.min_override)} <span class="muted small">(yours${bankMin != null ? `, bank says ${money(bankMin)}` : ''})</span>` : bankMin != null ? `${money(bankMin)} <span class="muted small">(bank)</span>` : '<span class="muted">Not shared</span>'}
+         <button class="textbtn small" data-edit-min-acct>${a.min_override != null || bankMin != null ? 'Change' : 'Set'}</button>${a.min_override != null ? ` <button class="textbtn small" data-clear-min>Use bank’s</button>` : ''}`]);
   }
   const l = dash.liabilities.find((x) => x.account_id === a.account_id);
   if (l) {
     if (l.kind === 'credit') for (const apr of l.aprs ?? []) add(titleCase(String(apr.apr_type).replace(/_apr$/, '')) + ' APR', fPct(apr.apr_percentage));
     const rate = l.interest_rate_percentage ?? l.interest_rate?.percentage;
     add('Interest rate', rate != null ? `${rate}%${l.interest_rate?.type ? ` ${l.interest_rate.type}` : ''}` : null);
-    for (const [k, label, f] of LIAB_FIELDS[l.kind] ?? []) add(label, f(l[k]));
+    for (const [k, label, f] of LIAB_FIELDS[l.kind] ?? []) if (!(l.kind === 'credit' && k === 'minimum_payment_amount')) add(label, f(l[k]));
   }
   add('Bank', itemById().get(a.item_id)?.institution_name ?? null);
   add('Bank’s name for it', !privacy && a.nickname ? a.name : null);
   add('Type', [a.type === 'loan' ? LOAN_KIND_LABEL[loanKindOf(a)] : a.subtype, ].filter(Boolean).join('') || null);
   return `<div class="tiles2">${rows.map(([k, v]) => `<div class="tile2"><div class="t2-l">${esc(k)}</div><div class="t2-v num">${v}</div></div>`).join('')}</div>`;
 }
+let editingMin = '';
 
 function renderDetailPage(r: Route) {
   const main = $('#main');
@@ -1831,6 +1838,14 @@ function renderDetailPage(r: Route) {
   if (cr) cr.onclick = () => { editingName = false; render(); };
   const rf = main.querySelector<HTMLFormElement>('.rename-form');
   if (rf) rf.onsubmit = (e) => { e.preventDefault(); editingName = false; mutate(`/api/accounts/${encodeURIComponent(a.account_id)}`, 'PATCH', { nickname: String(new FormData(rf).get('nickname') ?? '') || null }, 'Name saved.'); };
+  const em = main.querySelector<HTMLButtonElement>('[data-edit-min-acct]');
+  if (em) em.onclick = () => { editingMin = a.account_id; render(); main.querySelector<HTMLInputElement>('.min-form input')?.focus(); };
+  const cm = main.querySelector<HTMLButtonElement>('[data-cancel-min]');
+  if (cm) cm.onclick = () => { editingMin = ''; render(); };
+  const clm = main.querySelector<HTMLButtonElement>('[data-clear-min]');
+  if (clm) clm.onclick = () => mutate(`/api/accounts/${encodeURIComponent(a.account_id)}`, 'PATCH', { min_override: null }, 'Back to the bank’s minimum.');
+  const mf = main.querySelector<HTMLFormElement>('.min-form');
+  if (mf) mf.onsubmit = (e) => { e.preventDefault(); editingMin = ''; mutate(`/api/accounts/${encodeURIComponent(a.account_id)}`, 'PATCH', { min_override: Number(new FormData(mf).get('min')) }, 'Minimum payment saved.'); };
   const gl = main.querySelector<HTMLButtonElement>('[data-goto-limit]');
   if (gl) gl.onclick = () => { editingLimit = a.account_id; location.hash = '#/'; };
   renderTxns(a.account_id);
@@ -1899,7 +1914,6 @@ function cardTerms(a: Account): string[] {
   const apr = (l.aprs ?? []).find((x: any) => x.apr_type === 'purchase_apr');
   return [
     apr ? `<strong class="num">${apr.apr_percentage}%</strong> APR` : '',
-    l.minimum_payment_amount != null && (a.current_balance ?? 0) > 0 ? `${money(l.minimum_payment_amount)} min` : '',
     l.next_payment_due_date && (a.current_balance ?? 0) > 0 ? `due ${fmtDue(l.next_payment_due_date)}` : '',
     l.is_overdue ? '<span class="u-word u-high">⚠ Overdue</span>' : '',
   ].filter(Boolean);

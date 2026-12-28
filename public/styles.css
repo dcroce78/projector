@@ -878,3 +878,5 @@ td.nowrap { white-space: nowrap; }
 .own-seg.short .own-lbl .v { display: none; }
 .own-seg { padding: 0; }
 .own-lbl { padding-left: 7px; }
+.min-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.min-form input { width: 100px; }
