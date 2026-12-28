@@ -446,14 +446,14 @@ function overviewTabHtml() {
 
 // Donut of value by account. Three colors at most (the limit that stays colorblind-safe for a pie);
 // anything past the top three is grouped as Other. Every slice is also named in the legend.
-const DONUT_COLORS = ['#257de0', '#f47230', '#00b894'];
-function donutHtml(parts: [string, number, string][], total: number) {
-  const top = parts.slice(0, 3);
-  const rest = parts.slice(3).reduce((t, p) => t + p[1], 0);
+const DONUT_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac'];
+function donutHtml(parts: [string, number, string][], total: number, keep = 3) {
+  const top = parts.slice(0, keep);
+  const rest = parts.slice(keep).reduce((t, p) => t + p[1], 0);
   const slices: [string, number, string | null, string][] = top.map((p, i) => [p[0], p[1], p[2], DONUT_COLORS[i]]);
   // One leftover account keeps its own name; two or more become "Other".
-  if (rest > 0) slices.push(parts.length === 4 ? [parts[3][0], rest, parts[3][2], '#8a93a3'] : [`Other (${parts.length - 3} accounts)`, rest, null, '#8a93a3']);
-  return donutCore(slices, total, 'Investments by account', (id) => `#/account/${encodeURIComponent(id)}`);
+  if (rest > 0) slices.push(parts.length === keep + 1 ? [parts[keep][0], rest, parts[keep][2], '#8a93a3'] : [`Other (${parts.length - keep})`, rest, null, '#8a93a3']);
+  return donutCore(slices, total, 'By account', (id) => (id.startsWith('m:') ? `#/item/${id.slice(2)}` : `#/account/${encodeURIComponent(id)}`));
 }
 
 // Draws a donut plus its legend. slices: [label, value, link id or null, color].
@@ -479,32 +479,74 @@ function donutCore(slices: [string, number, string | null, string][], total: num
 }
 
 // Investments tab: summary, a breakdown by account, then every holding.
+// Invest tab: one view, two switches. Show investment accounts only or everything you own,
+// grouped by type or by account. The holdings table below always lists investment holdings.
+let invScope: 'inv' | 'all' = localStorage.getItem('projector_inv_scope') === 'all' ? 'all' : 'inv';
+let invGroup: 'type' | 'account' = localStorage.getItem('projector_inv_group') === 'account' ? 'account' : 'type';
 function investmentsTabHtml() {
-  if (!hasHoldings()) return `<section class="sheet"><h2>Investments</h2><p class="muted">No investment holdings yet. Connect a brokerage or retirement account with <strong>+ Connect</strong>.</p></section>`;
   const hs = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005);
-  const total = hs.reduce((t, h) => t + (h.value ?? 0), 0);
+  if (!hs.length && invScope === 'inv') invScope = 'all';
   const withCost = hs.filter((h) => h.cost_basis != null);
   const gain = withCost.reduce((t, h) => t + (h.value ?? 0) - (h.cost_basis ?? 0), 0);
   const cost = withCost.reduce((t, h) => t + (h.cost_basis ?? 0), 0);
+  const invTotal = hs.reduce((t, h) => t + (h.value ?? 0), 0);
+  const own = ownSums();
+  const ownTotal = [...own.values()].reduce((t, v) => t + v, 0);
+  const total = invScope === 'inv' ? invTotal : ownTotal;
   const accts = new Map(dash.accounts.map((a) => [a.account_id, a]));
-  const byAcct = new Map<string, number>();
-  for (const h of hs) byAcct.set(h.account_id, (byAcct.get(h.account_id) ?? 0) + (h.value ?? 0));
-  const rows = [...byAcct.entries()].sort((a, b) => b[1] - a[1]);
+  // By account: investment accounts from their holdings, or every account and thing you own.
+  let rows: [string, number, string][];
+  if (invScope === 'inv') {
+    const byAcct = new Map<string, number>();
+    for (const h of hs) byAcct.set(h.account_id, (byAcct.get(h.account_id) ?? 0) + (h.value ?? 0));
+    rows = [...byAcct.entries()].map(([id, v]) => [accts.get(id) ? aName(accts.get(id)!) : 'Account', v, id] as [string, number, string]);
+  } else {
+    rows = [
+      ...dash.accounts.filter((a) => a.type !== 'credit' && a.type !== 'loan' && (a.current_balance ?? 0) >= 0.5).map((a) => [aName(a), a.current_balance ?? 0, a.account_id] as [string, number, string]),
+      ...dash.manual.filter((m) => m.kind !== 'loan' && m.value >= 0.5).map((m) => [mName(m), m.value, `m:${m.id}`] as [string, number, string]),
+    ];
+  }
+  rows.sort((x, y) => y[1] - x[1]);
   const tile = (l: string, v: string, cls = '') => `<div class="tile2"><div class="t2-l">${l}</div><div class="t2-v num ${cls}">${v}</div></div>`;
-  return `<section class="sheet inv-summary">
-      <div class="inv-stats">
-        <div class="t2-l">Total value</div><div class="inv-big num">${money(total, 'USD', false)}</div>
-        <div class="tiles2 inv-tiles">
-          ${tile('Gain or loss', `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain), 'USD', false)}${cost ? ` (${gain >= 0 ? '+' : '−'}${Math.abs((gain / cost) * 100).toFixed(1)}%)` : ''}`, gain >= 0 ? 'in' : 'down')}
-          ${tile('Holdings', String(hs.length))}
-          ${tile('Accounts', String(rows.length))}
-        </div>
-        <p class="muted small" style="margin:10px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p>
+  const seg = (name: string, cur: string, opts: [string, string][]) => `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, l]) => `<button class="seg-b${v === cur ? ' on' : ''}" data-${name}="${v}" aria-pressed="${v === cur}">${l}</button>`).join('')}</div>`;
+  return `<section class="sheet">
+      <div class="inv-switch">
+        ${seg('inv-scope', invScope, [['inv', 'Investment accounts'], ['all', 'Everything you own']])}
+        ${seg('inv-group', invGroup, [['type', 'By type'], ['account', 'By account']])}
       </div>
-      <div class="inv-pie">${assetClassDonutHtml(hs)}</div>
-      <div class="inv-pie"><h3 class="pg-title">By account</h3>${donutHtml(rows.map(([id, v]) => [accts.get(id) ? aName(accts.get(id)!) : 'Account', v, id]), total)}</div>
+      <div class="inv-summary">
+        <div class="inv-stats">
+          <div class="t2-l">${invScope === 'inv' ? 'Investments' : 'Everything you own'}</div><div class="inv-big num">${money(total, 'USD', false)}</div>
+          <div class="tiles2 inv-tiles">
+            ${hs.length ? tile(invScope === 'inv' ? 'Gain or loss' : 'Investment gain or loss', `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain), 'USD', false)}${cost ? ` (${gain >= 0 ? '+' : '−'}${Math.abs((gain / cost) * 100).toFixed(1)}%)` : ''}`, gain >= 0 ? 'in' : 'down') : ''}
+            ${invScope === 'inv' ? tile('Holdings', String(hs.length)) : tile('Investments', `${money(invTotal, 'USD', false)}`)}
+            ${tile(invScope === 'inv' ? 'Accounts' : 'Share invested', invScope === 'inv' ? String(rows.length) : `${ownTotal ? Math.round((invTotal / ownTotal) * 100) : 0}%`)}
+          </div>
+          ${hs.length ? '<p class="muted small" style="margin:10px 0 0">Gain or loss counts only holdings whose cost basis your broker shares.</p>' : ''}
+        </div>
+        <div class="inv-pie">${invGroup === 'type' ? typeDonutHtml(hs, own) : donutHtml(rows, total, invScope === 'all' ? 5 : 3)}</div>
+      </div>
     </section>
-    <section class="sheet" id="holdings"></section>`;
+    ${hs.length ? '<section class="sheet" id="holdings"></section>' : ''}`;
+}
+
+// One donut by type: asset classes of the holdings, or every kind of thing you own.
+function typeDonutHtml(hs: Holding[], own: Map<OwnKind, number>) {
+  if (invScope === 'all') {
+    const slices = OWN_ORDER.filter((k) => (own.get(k) ?? 0) >= 0.5).map((k) => [OWN_LABEL[k], own.get(k)!, k, OWN_COLOR[k]] as [string, number, string, string]).sort((x, y) => y[1] - x[1]);
+    return donutCore(slices, slices.reduce((t, x) => t + x[1], 0), 'Everything you own by type', null);
+  }
+  const sums = new Map<AssetClass, number>();
+  let funds = 0, single = 0;
+  for (const h of hs) {
+    const c = classOf(h);
+    sums.set(c, (sums.get(c) ?? 0) + (h.value ?? 0));
+    if (c === 'stocks') { if (h.type === 'equity') single += h.value ?? 0; else funds += h.value ?? 0; }
+  }
+  const slices = ASSET_CLASS_ORDER.filter((c) => (sums.get(c) ?? 0) > 0.5).map((c) => [ASSET_CLASS_LABEL[c], sums.get(c)!, c, ASSET_CLASS_COLOR[c]] as [string, number, string, string]).sort((x, y) => y[1] - x[1]);
+  const notes: Record<string, string> = {};
+  if (single > 0.5 && funds > 0.5) notes.stocks = `${compact(funds)} in ETFs and funds, ${compact(single)} in single stocks`;
+  return donutCore(slices, slices.reduce((t, x) => t + x[1], 0), 'Investments by type', null, notes);
 }
 
 // ---------- asset classes ----------
@@ -536,27 +578,6 @@ function guessClass(h: Holding): AssetClass {
 }
 const classOf = (h: Holding): AssetClass => (h.ticker && dash.asset_classes?.[h.ticker.toUpperCase()]) || guessClass(h);
 const TYPE_LABEL: Record<string, string> = { equity: 'stock', etf: 'ETF', 'mutual fund': 'fund', 'fixed income': 'bond', cash: 'cash', cryptocurrency: 'crypto', derivative: 'option' };
-let includeAlts = localStorage.getItem('projector_inv_alts') !== '0';
-
-function assetClassDonutHtml(hs: Holding[]) {
-  const sums = new Map<AssetClass, number>();
-  let funds = 0, single = 0;
-  for (const h of hs) {
-    const c = classOf(h);
-    sums.set(c, (sums.get(c) ?? 0) + (h.value ?? 0));
-    if (c === 'stocks') { if (h.type === 'equity') single += h.value ?? 0; else funds += h.value ?? 0; }
-  }
-  const alts = dash.manual.filter((m) => m.kind === 'crypto' || m.kind === 'metal');
-  if (includeAlts) for (const m of alts) { const c: AssetClass = m.kind === 'crypto' ? 'crypto' : 'metals'; sums.set(c, (sums.get(c) ?? 0) + m.value); }
-  const slices = ASSET_CLASS_ORDER.filter((c) => (sums.get(c) ?? 0) > 0.5).map((c) => [ASSET_CLASS_LABEL[c], sums.get(c)!, c, ASSET_CLASS_COLOR[c]] as [string, number, string, string]);
-  const total = slices.reduce((t, x) => t + x[1], 0);
-  const notes: Record<string, string> = {};
-  if (single > 0.5 && funds > 0.5) notes.stocks = `${compact(funds)} in ETFs and funds, ${compact(single)} in single stocks`;
-  const altSum = includeAlts ? alts.reduce((t, m) => t + m.value, 0) : 0;
-  return `<h3 class="pg-title">By type${altSum > 0.5 ? ` <span class="muted small">(with ${compact(altSum)} you entered)</span>` : ''}</h3>${donutCore(slices, total, 'Investments by type', null, notes)}
-    ${alts.length ? `<label class="inv-alts small"><input type="checkbox" id="inv-alts"${includeAlts ? ' checked' : ''}> Include crypto and metals you entered</label>` : ''}`;
-}
-
 function classSelect(h: Holding) {
   if (!h.ticker) return `<span class="muted small">${ASSET_CLASS_LABEL[classOf(h)]}</span>`;
   const cur = classOf(h);
@@ -597,8 +618,8 @@ function wireAll(main: HTMLElement) {
   if (document.getElementById('monthly')) renderMonthly();
   if (document.getElementById('categories')) renderCategories();
   if (document.getElementById('holdings')) renderHoldings();
-  const ia = document.getElementById('inv-alts') as HTMLInputElement | null;
-  if (ia) ia.onchange = () => { includeAlts = ia.checked; localStorage.setItem('projector_inv_alts', ia.checked ? '1' : '0'); render(); };
+  main.querySelectorAll<HTMLButtonElement>('[data-inv-scope]').forEach((b) => (b.onclick = () => { invScope = b.dataset.invScope as typeof invScope; localStorage.setItem('projector_inv_scope', invScope); render(); }));
+  main.querySelectorAll<HTMLButtonElement>('[data-inv-group]').forEach((b) => (b.onclick = () => { invGroup = b.dataset.invGroup as typeof invGroup; localStorage.setItem('projector_inv_group', invGroup); render(); }));
   fitOwnLabels();
   ownObs?.disconnect();
   const ob = document.querySelector('.own-bar');
@@ -857,7 +878,8 @@ function fitOwnLabels() {
 }
 let ownObs: ResizeObserver | null = null;
 
-function ownMixHtml() {
+// Everything you own, by kind. Brokerage accounts are split by their holdings (same rules as Invest).
+function ownSums() {
   const sums = new Map<OwnKind, number>();
   const add = (k: OwnKind, v: number) => { if (v) sums.set(k, (sums.get(k) ?? 0) + v); };
   for (const a of dash.accounts) {
@@ -876,6 +898,12 @@ function ownMixHtml() {
       : m.kind === 'crypto' ? 'crypto' : m.kind === 'metal' ? 'metals' : m.kind === 'other' ? 'other' : null;
     if (k) add(k, m.value);
   }
+  return sums;
+}
+
+function ownMixHtml() {
+  const sums = ownSums();
+
   // Biggest first; each kind keeps its own color wherever it lands.
   const parts = OWN_ORDER.filter((k) => (sums.get(k) ?? 0) >= 0.5).map((k) => [k, sums.get(k)!] as [OwnKind, number]).sort((x, y) => y[1] - x[1]);
   const total = parts.reduce((t, p) => t + p[1], 0);

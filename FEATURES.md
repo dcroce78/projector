@@ -27,8 +27,9 @@ One line per feature. Keep this list working; add to it when you add something (
 - Spending by month (click a month) and where it went by category (click a category)
 
 ## Invest
-- Total value, gain or loss, holdings and accounts
-- "By type" donut (stocks, bonds, cash, crypto, metals; ETFs counted by what they hold; optional hand-entered crypto/metals) and "By account" donut
+- Switch between "Investment accounts" and "Everything you own"; and between "By type" and "By account" (one donut, biggest first)
+- Totals: value, gain or loss, holdings and accounts (or investments and share invested for everything you own)
+- By type: stocks, bonds, cash, crypto, metals (ETFs counted by what they hold); everything you own adds real estate, vehicles, collectibles
 - Holdings table, sortable, with a Type you can change per ticker; ticker pages with a TradingView chart
 
 ## Activity
