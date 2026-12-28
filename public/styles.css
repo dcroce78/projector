@@ -777,3 +777,11 @@ th.sorted .sortarrow { color: var(--navy); }
 /* net worth number scales with its column so it never runs into Assets */
 .ov-net { container-type: inline-size; }
 .ov-net .big { font-size: clamp(28px, 15.5cqi, 48px); }
+
+/* overview columns: one line per account; the detail line shows on hover (title) */
+.ov-col .acct { padding: 4px 0; min-height: 30px; }
+.ov-col .acct:not(.is-hidden) .l2 { display: none; }
+.ov-col .acct .micon, .ov-col .acct .bank { transform: scale(.85); }
+.ov-col .acct-group { margin-top: 8px; }
+.ov-col .acct-group h4 { margin: 6px 0 2px; }
+@media (hover: none) { .ov-col .acct .acct-hide { padding: 2px 8px; font-size: 12px; } }

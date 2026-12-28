@@ -595,7 +595,7 @@ function accountRow(a: Account, hidden: boolean) {
   const why = hidden ? (a.hidden_pref === 1 ? 'Hidden by you' : 'Hidden: $0, no activity')
     : a.type === 'credit' ? '' : a.type === 'loan' ? `${LOAN_KIND_LABEL[loanKindOf(a)]}, ${itemById().get(a.item_id)?.institution_name ?? ''}` : (a.subtype ?? '');
   const line2 = [why, extra].filter(Boolean).join(' · ');
-  return `<div class="acct${hidden ? ' is-hidden' : ''}">
+  return `<div class="acct${hidden ? ' is-hidden' : ''}"${line2 ? ` title="${esc(line2)}"` : ''}>
     ${a.type === 'loan' ? `<span class="micon" title="${LOAN_KIND_LABEL[loanKindOf(a)]}">${LOAN_ICONS[loanKindOf(a)]}</span>` : badge(itemById().get(a.item_id))}
     <div class="acct-main"><div class="l1" title="${esc(aName(a))}"><a class="alink" href="#/account/${encodeURIComponent(a.account_id)}">${esc(aName(a))}</a>${maskHtml(a)}</div>
       ${line2 ? `<div class="l2 muted small">${line2}</div>` : ''}</div>
@@ -673,7 +673,8 @@ function manualRow(m: Manual) {
         <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button></div>
     </form>`;
   }
-  return `<div class="acct">
+  const sub = isPriced(m) ? `${amountText(m)} × ${priceText(m)} · ${ago(m.updated_at)}` : `${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}`;
+  return `<div class="acct" title="${esc(sub)}">
     <span class="micon">${m.kind === 'loan' ? LOAN_ICONS[manualLoanKind(m)] : ICONS[m.kind]}</span>
     <div class="acct-main"><div class="l1" title="${esc(mName(m))}"><a class="alink" href="#/item/${m.id}">${esc(mName(m))}</a></div><div class="l2 muted small">${isPriced(m) ? `${amountText(m)} × ${priceText(m)} · ${ago(m.updated_at)}` : `${m.kind === 'loan' ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]} · your value, ${ago(m.updated_at)}`}</div></div>
     <div class="num acct-bal">${money(m.value, 'USD', false)}</div>
