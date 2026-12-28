@@ -942,3 +942,8 @@ section > .link-ask:last-child { margin-bottom: 0; }
 .lr-none { margin: 4px 0 8px; }
 .loans-block .link-ask { margin: 10px 0 0; }
 @media (max-width: 560px) { .loan-row { grid-template-columns: minmax(0, 1fr) auto auto; } .lr-kind { display: none; } }
+.value-form { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: end; gap: 8px; margin-bottom: 4px; }
+.value-form input { font: inherit; font-size: 18px; font-weight: 650; width: 160px; padding: 6px 9px; border: 1px solid var(--rule); border-radius: 8px; }
+.value-form label { display: grid; gap: 3px; text-align: left; }
+.value-form label input { font-size: 15px; width: 130px; }
+@media (max-width: 700px) { .value-form { justify-content: flex-start; } }

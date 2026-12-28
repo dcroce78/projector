@@ -1854,6 +1854,7 @@ function investModuleHtml(a: Account) {
 // ---------- things you own: purchase, and for a home, the mortgage ----------
 type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string; loan_links?: string[]; mileage?: number };
 let editingDetails = false;
+let editingValue = false;  // the value box at the top of a thing you own
 let ownedPts: ChartPt[] = [];
 
 // The loan you linked to it (a connected loan account or one you entered).
@@ -1889,18 +1890,26 @@ const linksOf = (m: Manual): string[] => {
 };
 // The primary loan is the one the schedule describes: the first one when you typed the starting
 // mortgage yourself, otherwise the first connected loan whose lender shares its terms.
+// A connected loan's own terms, when the lender shares them.
+function lenderTerms(ref: string) {
+  if (!ref.startsWith('a:')) return null;
+  const l = dash.liabilities.find((x) => x.account_id === ref.slice(2));
+  const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
+  if (!l?.origination_principal_amount || rate == null || !l.origination_date) return null;
+  const yrs = l.maturity_date ? Math.round(monthsBetween(l.origination_date, l.maturity_date) / 12) : 30;
+  return { start: l.origination_principal_amount as number, rate: rate as number, years: Math.min(50, Math.max(1, yrs)), date: l.origination_date as string };
+}
+// Field by field: what you typed wins, the lender fills the rest (including the loan's start date).
 function effectiveDetails(m: Manual): Details & { loan_date?: string; fromLender?: boolean; primary?: string } {
-  const d: Details & { primary?: string } = { ...(m.details ?? {}) };
+  const d: Details = { ...(m.details ?? {}) };
   const links = linksOf(m);
-  if (d.loan_start) return { ...d, primary: links[0] };
-  for (const ref of links.filter((x) => x.startsWith('a:'))) {
-    const l = dash.liabilities.find((x) => x.account_id === ref.slice(2));
-    const rate = l?.interest_rate_percentage ?? l?.interest_rate?.percentage;
-    if (!l?.origination_principal_amount || rate == null || !l.origination_date) continue;
-    const yrs = l.maturity_date ? Math.round(monthsBetween(l.origination_date, l.maturity_date) / 12) : 30;
-    return { ...d, loan_start: l.origination_principal_amount, loan_rate: d.loan_rate ?? rate, loan_years: d.loan_years ?? Math.min(50, Math.max(1, yrs)), loan_date: l.origination_date, fromLender: true, primary: ref };
+  for (const ref of links) {
+    const t = lenderTerms(ref);
+    if (!t) continue;
+    return { ...d, loan_start: d.loan_start ?? t.start, loan_rate: d.loan_rate ?? t.rate, loan_years: d.loan_years ?? t.years, loan_date: t.date,
+      fromLender: d.loan_start == null, primary: ref };
   }
-  return d;
+  return { ...d, primary: links[0] };
 }
 
 // Loans that could be on a home or car, best match first (mortgages for a home, auto loans for a car).
@@ -1920,7 +1929,7 @@ function ownedModuleHtml(m: Manual) {
   const links = linksOf(m);
   const hasAny = d.purchase_price != null || d.purchase_date || d.loan_start || d.loan_link || links.length;
   const title = home ? 'Purchase and mortgage' : car ? 'Purchase and loan' : 'Purchase';
-  if (editingDetails || !hasAny) return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2>${hasAny ? '' : '<span class="muted small">Optional</span>'}</div>${detailsFormHtml(m, d)}${home || car ? loansBlockHtml(m, links) : ''}</section>`;
+  if (editingDetails || !hasAny) return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2>${hasAny ? '' : '<span class="muted small">Optional</span>'}</div>${detailsFormHtml(m, m.details ?? {})}${home || car ? loansBlockHtml(m, links) : ''}</section>`;
 
   const V = m.value, P = d.purchase_price ?? null;
   const yrs = d.purchase_date ? (Date.now() - toDate(d.purchase_date).getTime()) / (365.25 * 86_400_000) : null;
@@ -1974,7 +1983,9 @@ function ownedModuleHtml(m: Manual) {
     chart = `<div class="owned-chart"><h3 class="h3s">${sched || loan ? 'Equity' : 'Value'} since you bought it</h3>${lineChartHtml(ownedPts, '#008a17', 'Equity')}
       <p class="muted small nw-note">Estimated: value grows in a straight line from what you paid to today’s value${sched ? ', and the mortgage follows its schedule' : ''}.</p></div>`;
   }
+  const needDate = !sched && !noLoan && d.loan_start && d.loan_rate != null && !d.purchase_date && !d.loan_date;
   return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2><button class="textbtn small" data-edit-details>Edit</button></div>
+    ${needDate ? '<p class="card-tip">Add when you bought it (Edit) to see the mortgage schedule, interest paid and payoff date.</p>' : ''}
     <div class="owned-grid${chart ? '' : ' solo'}"><div class="tiles2 owned-tiles">${tiles.join('')}</div>${chart}</div>
     ${home || car ? loansBlockHtml(m, links) : ''}</section>`;
 }
@@ -2068,6 +2079,7 @@ function wireLinks(root: HTMLElement) {
 
 function detailsFormHtml(m: Manual, d: Details) {
   const home = m.kind === 'home', car = m.kind === 'car';
+  const lt = linksOf(m).map(lenderTerms).find(Boolean) ?? null;   // shown as hints; blank boxes use them
   const f = (name: string, label: string, val: unknown, attrs: string) => `<label class="df"><span>${label}</span><input name="${name}" ${attrs} value="${val ?? ''}"></label>`;
   return `<form class="details-form">
     <div class="df-row">
@@ -2075,12 +2087,12 @@ function detailsFormHtml(m: Manual, d: Details) {
       ${f('purchase_date', 'When you bought it', d.purchase_date, `type="date" max="${todayIso()}"`)}
     </div>
     ${home ? `<div class="df-row">
-      ${f('loan_start', 'Mortgage at the start', d.loan_start, `type="number" min="0" step="any" placeholder="${linksOf(m).some((x) => x.startsWith('a:')) ? 'From your lender if blank' : '$'}"`)}
-      ${f('loan_rate', 'Interest rate %', d.loan_rate, 'type="number" min="0" max="99" step="0.001" placeholder="e.g. 6.5"')}
-      ${f('loan_years', 'Term in years', d.loan_years ?? '', 'type="number" min="1" max="50" step="1" placeholder="30"')}
+      ${f('loan_start', 'Mortgage at the start', d.loan_start, `type="number" min="0" step="any" placeholder="${lt ? `${Math.round(lt.start).toLocaleString('en-US')} (lender)` : '$'}"`)}
+      ${f('loan_rate', 'Interest rate %', d.loan_rate, `type="number" min="0" max="99" step="0.001" placeholder="${lt ? `${lt.rate} (lender)` : 'e.g. 6.5'}"`)}
+      ${f('loan_years', 'Term in years', d.loan_years ?? '', `type="number" min="1" max="50" step="1" placeholder="${lt ? `${lt.years} (lender)` : '30'}"`)}
     </div>` : ''}
     <div class="df-actions"><button class="btn small primary">Save</button>${editingDetails ? '<button type="button" class="btn small ghost" data-cancel-details>Cancel</button>' : ''}
-      <span class="muted small">${home ? 'Fill in what you know. Projector works out equity, the schedule and interest from it; you don’t need past payments.' : 'Fill in what you know; Projector shows how its value has changed.'}</span></div>
+      <span class="muted small">${home ? `Fill in what you know${lt ? '; blank mortgage boxes use your lender’s numbers' : ''}. Projector works out equity, the schedule and interest from it; you don’t need past payments.` : 'Fill in what you know; Projector shows how its value has changed.'}</span></div>
   </form>`;
 }
 
@@ -2114,24 +2126,21 @@ function renderDetailPage(r: Route) {
         <div>${editingName
           ? `<form class="rename-form item-rename"><input name="name" value="${esc(m.name)}" maxlength="80" aria-label="Name" required><button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-rename>Cancel</button></form>`
           : `<h1>${esc(mName(m))}</h1>`}
-          <div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''} ${m.kind === 'car' && m.details?.mileage != null ? ` · ${m.details.mileage.toLocaleString('en-US')} miles` : ''} · entered by you · updated ${ago(m.updated_at)}${editingName ? '' : ' · <button class="textbtn" data-rename>Rename</button>'}${isLoan ? '' : ' · <button class="textbtn" data-goto-value>Update value</button>'}${m.kind === 'car' ? ` · <button class="textbtn" data-mileage>${m.details?.mileage != null ? 'Change mileage' : 'Add mileage'}</button>` : ''}</div></div></div>
-        <div class="hero-r"><div class="big num">${money(m.value, 'USD', false)}</div><div class="muted small">${isLoan ? 'owed' : 'estimated value'}</div></div></section>
-      ${ownedModuleHtml(m)}
-      <section class="sheet"><h2 style="margin-bottom:10px">Update</h2>
-        <form class="manual-form item-form" data-manual="${m.id}">
-          <input name="name" value="${esc(m.name)}" aria-label="Name" required maxlength="80">
-          ${isPriced(m)
-            ? `<label class="small muted">Amount ${m.kind === 'crypto' ? `(${esc(m.symbol ?? '')})` : `(${UNIT_LABEL[m.unit ?? 'oz']})`} <input name="quantity" type="number" min="0" step="any" value="${m.quantity ?? ''}" required></label>
-               <label class="small muted">Price per ${m.kind === 'crypto' ? 'coin' : UNIT_LABEL[m.unit ?? 'oz']} <input name="unit_price" type="number" min="0" step="any" value="${m.unit_price ?? ''}" required></label>`
-            : `<input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="Value" required>`}
-          <button class="btn small primary">Save</button>
-          <button type="button" class="btn small ghost quiet" data-del-manual="${m.id}" data-name="${esc(m.name)}">Delete</button>
-        </form>
-        ${isLoan ? `<p class="small" style="margin:12px 0 0">Loan type: ${loanKindSelect('data-loan-manual', m.id, manualLoanKind(m))}</p>` : ''}
-        <p class="muted small" style="margin:12px 0 0">${isPriced(m) ? 'Value = amount × price. Update the price when you like; live prices may come later.' : 'Projector doesn’t track history for things you enter by hand; it uses the value you set here.'}</p></section>`;
+          <div class="muted hero-meta">${isLoan ? loanKindSelect('data-loan-manual', m.id, manualLoanKind(m)) : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''}${m.kind === 'car' && m.details?.mileage != null ? ` · ${m.details.mileage.toLocaleString('en-US')} miles` : ''} · entered by you, updated ${ago(m.updated_at)}${editingName ? '' : ' · <button class="textbtn" data-rename>Rename</button>'}${m.kind === 'car' ? ` · <button class="textbtn" data-mileage>${m.details?.mileage != null ? 'Change mileage' : 'Add mileage'}</button>` : ''} · <button class="textbtn quiet-link" data-del-item>Delete</button></div></div></div>
+        <div class="hero-r">${editingValue
+          ? `<form class="value-form">${isPriced(m)
+              ? `<label class="small muted">Amount ${m.kind === 'crypto' ? `(${esc(m.symbol ?? '')})` : `(${UNIT_LABEL[m.unit ?? 'oz']})`}<input name="quantity" type="number" min="0" step="any" value="${m.quantity ?? ''}" required></label>
+                 <label class="small muted">Price per ${m.kind === 'crypto' ? 'coin' : UNIT_LABEL[m.unit ?? 'oz']}<input name="unit_price" type="number" min="0" step="any" value="${m.unit_price ?? ''}" required></label>`
+              : `<input name="value" type="number" min="0" step="1" value="${Math.round(m.value)}" aria-label="${isLoan ? 'Amount owed' : 'Value'}" required>`}
+              <button class="btn small primary">Save</button><button type="button" class="btn small ghost" data-cancel-value>Cancel</button></form>`
+          : `<div class="big num">${money(m.value, 'USD', false)}</div>`}
+          <div class="muted small">${isLoan ? 'owed' : isPriced(m) ? 'amount × price' : 'estimated value'}${editingValue ? '' : ` · <button class="textbtn" data-edit-value>${isLoan ? 'Update balance' : 'Update value'}</button>`}</div></div></section>
+      ${ownedModuleHtml(m)}`;
     wireOwnedModule(main, m);
-    const gv = main.querySelector<HTMLButtonElement>('[data-goto-value]');
-    if (gv) gv.onclick = () => { const i = main.querySelector<HTMLInputElement>('.item-form input[type=number]'); i?.scrollIntoView({ block: 'center' }); i?.focus(); i?.select(); };
+    const ev = main.querySelector<HTMLButtonElement>('[data-edit-value]');
+    if (ev) ev.onclick = () => { editingValue = true; render(); main.querySelector<HTMLInputElement>('.value-form input')?.select(); };
+    const cv = main.querySelector<HTMLButtonElement>('[data-cancel-value]');
+    if (cv) cv.onclick = () => { editingValue = false; render(); };
     const mi = main.querySelector<HTMLButtonElement>('[data-mileage]');
     if (mi) mi.onclick = () => {
       const v = prompt('Mileage (leave empty to clear)', m.details?.mileage != null ? String(m.details.mileage) : '');
@@ -2147,14 +2156,16 @@ function renderDetailPage(r: Route) {
     if (cr) cr.onclick = () => { editingName = false; render(); };
     const rf = main.querySelector<HTMLFormElement>('.item-rename');
     if (rf) rf.onsubmit = (e) => { e.preventDefault(); editingName = false; mutate(`/api/manual/${m.id}`, 'PATCH', { name: String(new FormData(rf).get('name') ?? '').trim() }, 'Renamed.'); };
-    main.querySelector<HTMLFormElement>('.item-form')!.onsubmit = (e) => {
+    const vf = main.querySelector<HTMLFormElement>('.value-form');
+    if (vf) vf.onsubmit = (e) => {
       e.preventDefault();
-      const d = new FormData(e.target as HTMLFormElement);
-      const body: Record<string, unknown> = { name: String(d.get('name')) };
+      editingValue = false;
+      const d = new FormData(vf);
+      const body: Record<string, unknown> = {};
       if (d.has('quantity')) { body.quantity = Number(d.get('quantity')); body.unit_price = Number(d.get('unit_price')); } else body.value = Number(d.get('value'));
       mutate(`/api/manual/${m.id}`, 'PATCH', body, 'Saved.');
     };
-    main.querySelector<HTMLButtonElement>('[data-del-manual]')!.onclick = () => {
+    main.querySelector<HTMLButtonElement>('.hero-meta [data-del-item]')!.onclick = () => {
       if (!confirm(`Delete ${m.name}?`)) return;
       location.hash = '#/';
       mutate(`/api/manual/${m.id}`, 'DELETE', undefined, `Deleted ${m.name}.`);
@@ -2928,7 +2939,7 @@ function bankMenuHtml() {
 async function boot() {
   $('#add-bank-btn').onclick = openLink;
   $('#refresh-btn').onclick = () => sync();
-  window.addEventListener('hashchange', () => { txMonth = 'all'; txnLimit = 100; editingName = false; editingDetails = false; render(); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { txMonth = 'all'; txnLimit = 100; editingName = false; editingDetails = false; editingValue = false; render(); window.scrollTo(0, 0); });
   const pb = $<HTMLButtonElement>('#privacy-btn');
   const showPrivacy = () => {
     pb.setAttribute('aria-pressed', String(privacy));
