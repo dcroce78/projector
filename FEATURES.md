@@ -20,6 +20,12 @@ One line per feature. Keep this list working; add to it when you add something (
 - Sidebar: last 48 hours (category pills), credit card usage (limits, APR, due dates, editable limit), loans
 - Account, item and holding detail pages with balance history; loan payoff estimate and pay-more scenarios
 - Credit card detail page: set or change the minimum payment (yours overrides the bank's; used by the Debt plan)
+- Detail pages add a section for each kind of account (the shared page stays the same for all):
+  - Cash: money in, out and net over 30 days, 90-day average balance, yearly inflation cost
+  - Credit card: payoff at the minimum, minimum + $100, or within a year, plus a statement-balance tip
+  - Investment account: gain or loss, cash waiting to invest, a by-type donut and its own holdings table
+  - Home: purchase price and date, starting mortgage, rate and term, plus a linked mortgage account, giving appreciation, down payment, equity, the schedule, interest so far, payoff date and an equity chart
+  - Vehicle and other things you own: purchase price and date (and a linked loan for vehicles) giving the gain or loss and equity
 
 ## Cash flow
 - Two-month bill calendar (today highlighted, past days muted), click a day for details

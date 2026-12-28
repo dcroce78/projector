@@ -911,3 +911,22 @@ td.nowrap { white-space: nowrap; }
 .hold-pills .rchip { font-size: 13px; padding: 4px 11px; }
 .pill-n { font-weight: 500; opacity: .65; margin-left: 2px; }
 .pill-sep { width: 1px; height: 20px; background: var(--rule); margin: 0 6px; }
+
+/* ---------- account and item pages: type modules ---------- */
+.card-tip { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: #eef5ee; color: var(--ink); font-size: 14px; }
+.acct-pie { max-width: 560px; }
+.owned-chart { margin-top: 16px; }
+.owned-chart h3 { font-size: 14px; font-weight: 650; margin: 0 0 6px; }
+.details-form { display: grid; gap: 10px; }
+.df-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.df { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.df input, .df select { font: inherit; font-size: 14px; color: var(--ink); padding: 7px 9px; border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); min-width: 0; width: 100%; }
+.details-form > .df { max-width: 360px; }
+.df-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.df-actions .muted { flex: 1 1 260px; }
+.owned-grid { display: grid; gap: 16px; }
+@media (min-width: 1000px) {
+  .owned-grid:not(.solo) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; }
+  .owned-grid:not(.solo) .owned-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .owned-grid .owned-chart { margin-top: 0; }
+}

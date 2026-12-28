@@ -179,6 +179,8 @@ for (const [table, col, type] of [
   ['manual_items', 'unit', 'TEXT'],          // oz (troy) | g | kg | coin
   ['manual_items', 'unit_price', 'REAL'],
   ['manual_items', 'symbol', 'TEXT'],        // gold | silver | platinum | palladium | BTC | ETH | ...
+  // Per-kind extras as JSON: what you paid and when; for a home, the starting mortgage and the loan that pays it
+  ['manual_items', 'details', 'TEXT'],
 ] as const) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);

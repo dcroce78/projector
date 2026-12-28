@@ -46,7 +46,7 @@ type RecurringCfg = {
 };
 type Manual = { id: number; kind: 'home' | 'car' | 'other' | 'loan' | 'metal' | 'crypto' | 'collectible'; name: string; value: number; loan_kind: string | null;
   quantity: number | null; unit: string | null; unit_price: number | null; symbol: string | null;
-  rate: number | null; min_payment: number | null; updated_at: string };
+  rate: number | null; min_payment: number | null; details?: Details; updated_at: string };
 type Snapshot = { account_id: string; date: string; balance: number | null };
 type Dashboard = { accounts: Account[]; transactions: Txn[]; liabilities: Liability[]; holdings: Holding[]; manual: Manual[]; snapshots: Snapshot[]; asset_classes?: Record<string, AssetClass> };
 
@@ -531,8 +531,8 @@ function investmentsTabHtml() {
 }
 
 // One donut by type: asset classes of the holdings, or every kind of thing you own.
-function typeDonutHtml(hs: Holding[], own: Map<OwnKind, number>) {
-  if (invScope === 'all') {
+function typeDonutHtml(hs: Holding[], own: Map<OwnKind, number>, scope = invScope) {
+  if (scope === 'all') {
     const slices = OWN_ORDER.filter((k) => (own.get(k) ?? 0) >= 0.5).map((k) => [OWN_LABEL[k], own.get(k)!, k, OWN_COLOR[k]] as [string, number, string, string]).sort((x, y) => y[1] - x[1]);
     return donutCore(slices, slices.reduce((t, x) => t + x[1], 0), 'Everything you own by type', null);
   }
@@ -1766,6 +1766,214 @@ function factsHtml(a: Account) {
 }
 let editingMin = '';
 
+// ---------- type modules: each kind of account adds its own section to the shared page ----------
+// The page shell (header, balance, history, details, transactions) is the same for every account;
+// a module adds what matters for that kind: cash flow and inflation for cash, a payoff plan for cards,
+// holdings for investments, purchase and mortgage math for a home, and so on.
+const INFLATION = 3; // % a year; a round long-run assumption, shown on the page
+const tileM = (l: string, v: string, s = '', cls = '') => `<div class="tile2"><div class="t2-l">${l}</div><div class="t2-v num ${cls}">${v}</div>${s ? `<div class="t2-s">${s}</div>` : ''}</div>`;
+const signed = (n: number) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n), 'USD', false)}`;
+const longDate = (d: string) => toDate(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+function moduleHtml(a: Account) {
+  if (a.type === 'depository') return cashModuleHtml(a);
+  if (a.type === 'credit') return cardModuleHtml(a);
+  if (a.type === 'investment' && dash.holdings.some((h) => h.account_id === a.account_id && Math.abs(h.value ?? 0) >= 0.005)) return investModuleHtml(a);
+  return '';
+}
+
+// Cash: what came in and went out lately, and what inflation does to money that sits.
+function cashModuleHtml(a: Account) {
+  const since = iso(new Date(Date.now() - 30 * 86_400_000));
+  const tx = all.transactions.filter((t) => t.account_id === a.account_id && !t.pending && t.date >= since);
+  const inn = tx.filter((t) => t.amount < 0).reduce((s, t) => s - t.amount, 0);
+  const out = tx.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
+  const h90 = accountHistory(a).filter((p) => p.date >= iso(new Date(Date.now() - 90 * 86_400_000)));
+  const avg = h90.length ? h90.reduce((s, p) => s + p.v, 0) / h90.length : null;
+  const bal = Math.max(0, a.current_balance ?? 0);
+  const loss = (bal * INFLATION) / 100;
+  return `<section class="sheet"><div class="sheet-head"><h2>Cash</h2><span class="muted small">Last 30 days</span></div>
+    <div class="tiles2">
+      ${tileM('Money in', money(inn, 'USD', false), '', 'in')}
+      ${tileM('Money out', money(out, 'USD', false))}
+      ${tileM('Net', signed(inn - out), '', inn - out >= 0 ? 'in' : 'down')}
+      ${avg != null ? tileM('Average balance', money(avg, 'USD', false), 'Last 90 days') : ''}
+      ${bal > 0 ? tileM('Inflation cost', `−${money(loss, 'USD', false)}/yr`, `At ${INFLATION}% inflation, if it earns nothing`, 'down') : ''}
+    </div></section>`;
+}
+
+// Credit card: what paying it off looks like at the minimum, a bit more, or in a year.
+function cardModuleHtml(a: Account) {
+  const bal = a.current_balance ?? 0;
+  const l = dash.liabilities.find((x) => x.account_id === a.account_id && x.kind === 'credit');
+  if (bal <= 0.5) return `<section class="sheet"><h2 style="margin-bottom:6px">Paying it off</h2><p class="muted" style="margin:0">Nothing owed on this card.</p></section>`;
+  const bankApr = (l?.aprs ?? []).find((x: any) => x.apr_type === 'purchase_apr')?.apr_percentage ?? null;
+  const apr = a.apr_override ?? bankApr;
+  const bankMin = l?.minimum_payment_amount && l.minimum_payment_amount > 0 ? l.minimum_payment_amount : null;
+  // Same fallback as the Debt plan: about 1% of the balance plus a month's interest, at least $25.
+  const minEst = a.min_override == null && bankMin == null;
+  const min = a.min_override ?? bankMin ?? Math.max(25, Math.round(bal * 0.01 + (bal * (apr ?? 22)) / 1200));
+  const r = (apr ?? 0) / 1200;
+  const scen = (label: string, pay: number) => {
+    const n = monthsToPayoff(bal, r, pay);
+    return `<div class="tile2 scen"><div class="t2-l">${label}</div>
+      <div class="t2-v">${isFinite(n) ? `Done ${monthYear(addMonthsTo(n))}` : 'Never at this payment'}</div>
+      <div class="t2-s">${isFinite(n) ? `${spanText(n)} · ${money(Math.max(0, n * pay - bal), 'USD', false)} interest` : 'It doesn’t cover the interest'}</div></div>`;
+  };
+  const in12 = amortPayment(bal, r, 12);
+  const stmt = l?.last_statement_balance;
+  return `<section class="sheet"><div class="sheet-head"><h2>Paying it off</h2><span class="muted small">${apr != null ? `${apr}% APR${a.apr_override != null ? ' (yours)' : ''}` : 'No APR shared: set one on the Debt tab'}</span></div>
+    ${stmt && stmt > 0 && l?.next_payment_due_date ? `<p class="card-tip">Pay the statement balance, <strong class="num">${money(stmt)}</strong>, by ${fmtDue(l.next_payment_due_date)} and new purchases won’t be charged interest.</p>` : ''}
+    <div class="tiles2 scen-grid">
+      ${scen(`Minimum only, ${money(min, 'USD', false)}/mo${minEst ? ' (estimated)' : ''}`, min)}
+      ${scen(`Minimum + $100, ${money(min + 100, 'USD', false)}/mo`, min + 100)}
+      ${scen(`${money(in12, 'USD', false)}/mo`, in12).replace('<div class="t2-l">', '<div class="t2-l">Paid off in a year: ')}
+    </div>
+    <p class="muted small" style="margin:10px 0 0">Assumes the same payment every month and no new purchases. Banks lower the minimum as the balance falls, so paying only the minimum takes longer than shown.${minEst ? ' Your bank doesn’t share a minimum: set yours under Details.' : ''} <a class="alink" href="#/debt">Debt plan</a></p></section>`;
+}
+
+// Investment account: what it holds, by type, plus its holdings table.
+function investModuleHtml(a: Account) {
+  const hs = dash.holdings.filter((h) => h.account_id === a.account_id && Math.abs(h.value ?? 0) >= 0.005);
+  const withCost = hs.filter((h) => h.cost_basis != null);
+  const gain = withCost.reduce((t, h) => t + (h.value ?? 0) - (h.cost_basis ?? 0), 0);
+  const cost = withCost.reduce((t, h) => t + (h.cost_basis ?? 0), 0);
+  const total = hs.reduce((t, h) => t + (h.value ?? 0), 0);
+  const cash = hs.filter((h) => classOf(h) === 'cash').reduce((t, h) => t + (h.value ?? 0), 0);
+  return `<section class="sheet"><div class="sheet-head"><h2>What it holds</h2><a class="alink small" href="#/investments">All investments</a></div>
+      <div class="inv-summary"><div class="inv-stats"><div class="tiles2 inv-tiles">
+        ${withCost.length ? tileM('Gain or loss', `${signed(gain)}${cost ? ` (${gain >= 0 ? '+' : '−'}${Math.abs((gain / cost) * 100).toFixed(1)}%)` : ''}`, '', gain >= 0 ? 'in' : 'down') : ''}
+        ${tileM('Holdings', String(hs.length))}
+        ${tileM('Cash waiting to invest', money(cash, 'USD', false), total ? `${Math.round((cash / total) * 100)}% of the account` : '')}
+      </div></div>
+      <div class="inv-pie">${typeDonutHtml(hs, new Map(), 'inv')}</div></div></section>
+    <section class="sheet" id="holdings" data-acct="${esc(a.account_id)}"></section>`;
+}
+
+// ---------- things you own: purchase, and for a home, the mortgage ----------
+type Details = { purchase_price?: number; purchase_date?: string; loan_start?: number; loan_rate?: number; loan_years?: number; loan_link?: string };
+let editingDetails = false;
+let ownedPts: ChartPt[] = [];
+
+// The loan you linked to it (a connected loan account or one you entered).
+function linkedLoan(ref?: string): { bal: number; name: string; href: string } | null {
+  if (!ref) return null;
+  if (ref.startsWith('a:')) {
+    const a = dash.accounts.find((x) => x.account_id === ref.slice(2));
+    return a ? { bal: Math.max(0, a.current_balance ?? 0), name: aName(a), href: `#/account/${encodeURIComponent(a.account_id)}` } : null;
+  }
+  const m = dash.manual.find((x) => x.id === Number(ref.slice(2)));
+  return m ? { bal: m.value, name: mName(m), href: `#/item/${m.id}` } : null;
+}
+
+// The mortgage's standard schedule from its starting balance, rate and term.
+function mortgageSchedule(d: Details) {
+  if (!d.loan_start || d.loan_rate == null || !d.purchase_date) return null;
+  const L0 = d.loan_start, r = d.loan_rate / 1200, N = (d.loan_years ?? 30) * 12;
+  const pmt = amortPayment(L0, r, N);
+  const balAt = (k: number) => Math.max(0, r ? L0 * Math.pow(1 + r, k) - (pmt * (Math.pow(1 + r, k) - 1)) / r : L0 - pmt * k);
+  const k = Math.max(0, Math.min(N, (Date.now() - toDate(d.purchase_date).getTime()) / (30.4375 * 86_400_000)));
+  const end = toDate(d.purchase_date); end.setMonth(end.getMonth() + N);
+  return { L0, r, N, pmt, balAt, k, balNow: balAt(k), end, interestSoFar: Math.max(0, pmt * Math.floor(k) - (L0 - balAt(Math.floor(k)))) };
+}
+
+function ownedModuleHtml(m: Manual) {
+  if (m.kind === 'loan') return '';
+  const d: Details = m.details ?? {};
+  const home = m.kind === 'home', car = m.kind === 'car';
+  const hasAny = d.purchase_price != null || d.purchase_date || d.loan_start || d.loan_link;
+  const title = home ? 'Purchase and mortgage' : car ? 'Purchase and loan' : 'Purchase';
+  if (editingDetails || !hasAny) return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2>${hasAny ? '' : '<span class="muted small">Optional</span>'}</div>${detailsFormHtml(m, d)}</section>`;
+
+  const V = m.value, P = d.purchase_price ?? null;
+  const yrs = d.purchase_date ? (Date.now() - toDate(d.purchase_date).getTime()) / (365.25 * 86_400_000) : null;
+  const tiles: string[] = [];
+  if (P != null) tiles.push(tileM(isPriced(m) ? 'You paid' : 'Bought for', money(P, 'USD', false), d.purchase_date ? longDate(d.purchase_date) : ''));
+  if (P) {
+    const ch = V - P, pct = (ch / P) * 100;
+    const perYr = yrs && yrs >= 1 && V > 0 ? (Math.pow(V / P, 1 / yrs) - 1) * 100 : null;
+    tiles.push(tileM(ch >= 0 ? 'Gained in value' : 'Lost in value', signed(ch), `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%${perYr != null ? `, ${perYr >= 0 ? '+' : '−'}${Math.abs(perYr).toFixed(1)}% a year` : ''}`, ch >= 0 ? 'in' : 'down'));
+  }
+  const loan = linkedLoan(d.loan_link);
+  const sched = home ? mortgageSchedule(d) : null;
+  const bal = loan?.bal ?? sched?.balNow ?? null;
+  if (sched && P) tiles.push(tileM('Down payment', money(Math.max(0, P - sched.L0), 'USD', false), `${Math.round((Math.max(0, P - sched.L0) / P) * 100)}% of the price`));
+  if (bal != null) {
+    tiles.push(tileM(home ? 'Mortgage balance' : 'Loan balance', money(bal, 'USD', false), loan ? `<a class="alink" href="${loan.href}">${esc(loan.name)}</a>` : 'Estimated from the schedule'));
+    tiles.push(tileM('Equity', money(V - bal, 'USD', false), V > 0 ? `${Math.round(((V - bal) / V) * 100)}% of the value` : '', V - bal >= 0 ? '' : 'down'));
+  }
+  if (sched) {
+    tiles.push(tileM('Monthly principal and interest', money(sched.pmt), `${d.loan_rate}% for ${d.loan_years ?? 30} years`));
+    if (loan) {
+      const ahead = sched.balNow - loan.bal;
+      if (Math.abs(ahead) > 500) tiles.push(tileM(ahead > 0 ? 'Ahead of schedule' : 'Behind schedule', money(Math.abs(ahead), 'USD', false), ahead > 0 ? 'Paid down beyond the required payments' : 'More owed than the schedule expects', ahead > 0 ? 'in' : 'down'));
+      const n = monthsToPayoff(loan.bal, sched.r, sched.pmt);
+      if (isFinite(n)) tiles.push(tileM('Paid off around', monthYear(addMonthsTo(n)), `Schedule says ${monthYear(sched.end)}`));
+    } else tiles.push(tileM('Paid off', monthYear(sched.end), 'By the schedule'));
+    tiles.push(tileM('Interest paid so far', money(sched.interestSoFar, 'USD', false), 'Estimated'));
+  }
+  // Equity over time: value drawn as a straight line from what you paid, the loan by its schedule
+  // (bent to land on the linked loan's real balance). Estimated, so dashed.
+  let chart = '';
+  if (P && d.purchase_date && (sched || !d.loan_link) && yrs && yrs > 0.1) {
+    const kNow = sched?.k ?? yrs * 12;
+    const gap = sched && loan ? loan.bal - sched.balNow : 0;
+    const pts: ChartPt[] = [];
+    const t0 = toDate(d.purchase_date);
+    for (let k = 0; k < kNow; k += 1) {
+      const dt = new Date(t0); dt.setMonth(dt.getMonth() + k);
+      const owed = sched ? Math.max(0, sched.balAt(k) + gap * (k / kNow)) : 0;
+      pts.push({ date: iso(dt), v: P + (V - P) * (k / kNow) - owed, est: true });
+    }
+    pts.push({ date: todayIso(), v: V - (bal ?? 0) });
+    ownedPts = thin(pts);
+    chart = `<div class="owned-chart"><h3 class="h3s">${sched || loan ? 'Equity' : 'Value'} since you bought it</h3>${lineChartHtml(ownedPts, '#008a17', 'Equity')}
+      <p class="muted small nw-note">Estimated: value grows in a straight line from what you paid to today’s value${sched ? ', and the mortgage follows its schedule' : ''}.</p></div>`;
+  }
+  return `<section class="sheet"><div class="sheet-head"><h2>${title}</h2><button class="textbtn small" data-edit-details>Edit</button></div>
+    <div class="owned-grid${chart ? '' : ' solo'}"><div class="tiles2 owned-tiles">${tiles.join('')}</div>${chart}</div></section>`;
+}
+
+function detailsFormHtml(m: Manual, d: Details) {
+  const home = m.kind === 'home', car = m.kind === 'car';
+  const loans: [string, string][] = [
+    ...dash.accounts.filter((a) => a.type === 'loan').map((a) => [`a:${a.account_id}`, aName(a)] as [string, string]),
+    ...dash.manual.filter((x) => x.kind === 'loan').map((x) => [`m:${x.id}`, mName(x)] as [string, string]),
+  ];
+  const f = (name: string, label: string, val: unknown, attrs: string) => `<label class="df"><span>${label}</span><input name="${name}" ${attrs} value="${val ?? ''}"></label>`;
+  return `<form class="details-form">
+    <div class="df-row">
+      ${f('purchase_price', isPriced(m) ? 'What you paid in total' : 'What you paid', d.purchase_price, 'type="number" min="0" step="any" placeholder="$"')}
+      ${f('purchase_date', 'When you bought it', d.purchase_date, `type="date" max="${todayIso()}"`)}
+    </div>
+    ${home ? `<div class="df-row">
+      ${f('loan_start', 'Mortgage at the start', d.loan_start, 'type="number" min="0" step="any" placeholder="$"')}
+      ${f('loan_rate', 'Interest rate %', d.loan_rate, 'type="number" min="0" max="99" step="0.001" placeholder="e.g. 6.5"')}
+      ${f('loan_years', 'Term in years', d.loan_years ?? '', 'type="number" min="1" max="50" step="1" placeholder="30"')}
+    </div>` : ''}
+    ${(home || car) && loans.length ? `<label class="df"><span>${home ? 'Mortgage account' : 'Loan account'}</span><select name="loan_link"><option value="">None</option>${loans.map(([v, l]) => `<option value="${esc(v)}"${v === d.loan_link ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+    <div class="df-actions"><button class="btn small primary">Save</button>${editingDetails ? '<button type="button" class="btn small ghost" data-cancel-details>Cancel</button>' : ''}
+      <span class="muted small">${home ? 'Fill in what you know. Projector works out equity, the schedule and interest from it; you don’t need past payments.' : 'Fill in what you know; Projector shows how its value has changed.'}</span></div>
+  </form>`;
+}
+
+function wireOwnedModule(root: HTMLElement, m: Manual) {
+  const ed = root.querySelector<HTMLButtonElement>('[data-edit-details]');
+  if (ed) ed.onclick = () => { editingDetails = true; render(); };
+  const cd = root.querySelector<HTMLButtonElement>('[data-cancel-details]');
+  if (cd) cd.onclick = () => { editingDetails = false; render(); };
+  const form = root.querySelector<HTMLFormElement>('.details-form');
+  if (form) form.onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(form), details: Record<string, unknown> = {};
+    for (const k of ['purchase_price', 'loan_start', 'loan_rate', 'loan_years']) if (fd.has(k)) { const v = String(fd.get(k)).trim(); details[k] = v === '' ? null : Number(v); }
+    for (const k of ['purchase_date', 'loan_link']) if (fd.has(k)) { const v = String(fd.get(k)); details[k] = v || null; }
+    editingDetails = false;
+    mutate(`/api/manual/${m.id}`, 'PATCH', { details }, 'Saved.');
+  };
+  wireLineChart(root.querySelector<SVGSVGElement>('.owned-chart .acct-chart'), ownedPts);
+}
+
 function renderDetailPage(r: Route) {
   const main = $('#main');
   if (r.kind === 'holding') { renderHoldingPage(r.id); return; }
@@ -1780,6 +1988,7 @@ function renderDetailPage(r: Route) {
           : `<h1>${esc(mName(m))}</h1>`}
           <div class="muted">${isLoan ? LOAN_KIND_LABEL[manualLoanKind(m)] : KIND_LABEL[m.kind]}${isPriced(m) ? ` · ${amountText(m)} × ${priceText(m)}` : ''} · entered by you · updated ${ago(m.updated_at)}${editingName ? '' : ' · <button class="textbtn" data-rename>Rename</button>'}</div></div></div>
         <div class="hero-r"><div class="big num">${money(m.value, 'USD', false)}</div><div class="muted small">${isLoan ? 'owed' : 'estimated value'}</div></div></section>
+      ${ownedModuleHtml(m)}
       <section class="sheet"><h2 style="margin-bottom:10px">Update</h2>
         <form class="manual-form item-form" data-manual="${m.id}">
           <input name="name" value="${esc(m.name)}" aria-label="Name" required maxlength="80">
@@ -1792,6 +2001,7 @@ function renderDetailPage(r: Route) {
         </form>
         ${isLoan ? `<p class="small" style="margin:12px 0 0">Loan type: ${loanKindSelect('data-loan-manual', m.id, manualLoanKind(m))}</p>` : ''}
         <p class="muted small" style="margin:12px 0 0">${isPriced(m) ? 'Value = amount × price. Update the price when you like; live prices may come later.' : 'Projector doesn’t track history for things you enter by hand; it uses the value you set here.'}</p></section>`;
+    wireOwnedModule(main, m);
     main.querySelectorAll<HTMLSelectElement>('[data-loan-manual]').forEach((x) => (x.onchange = () => mutate(`/api/manual/${x.dataset.loanManual}`, 'PATCH', { loan_kind: x.value }, 'Loan type saved.')));
     const rn = main.querySelector<HTMLButtonElement>('[data-rename]');
     if (rn) rn.onclick = () => { editingName = true; render(); main.querySelector<HTMLInputElement>('.item-rename input')?.select(); };
@@ -1837,6 +2047,7 @@ function renderDetailPage(r: Route) {
         <div class="muted hero-meta">${esc(item?.institution_name ?? '')} · ${a.type === 'loan' ? loanKindSelect('data-loan-acct', a.account_id, loanKindOf(a)) : esc(a.subtype ?? a.type)}${editingName ? '' : ` · <button class="textbtn" data-rename>Rename</button>`}${a.type === 'credit' && a.credit_limit == null ? ' · <button class="textbtn" data-goto-limit>Set credit limit</button>' : ''}${hidden ? '' : ` · <button class="textbtn quiet-link" data-hide="${esc(a.account_id)}">Hide account</button>`}</div></div></div>
       <div class="hero-r"><div class="big num">${money(a.current_balance)}</div><div class="muted small">${debt ? 'owed' : a.type === 'depository' && a.available_balance != null ? `${money(a.available_balance)} available` : 'balance'}</div></div>
     </section>
+    ${moduleHtml(a)}
     <div class="row-2">
       <section class="sheet"><div class="sheet-head"><h2>Balance over time</h2>
         <div class="nw-ranges" role="group" aria-label="Time range">${(Object.keys(ranges) as (keyof typeof ranges)[]).map((k) => `<button class="rchip${k === acctRange ? ' on' : ''}" data-arange="${k}">${k === 'ALL' ? 'All' : k}</button>`).join('')}</div></div>
@@ -1870,6 +2081,7 @@ function renderDetailPage(r: Route) {
   if (mf) mf.onsubmit = (e) => { e.preventDefault(); editingMin = ''; mutate(`/api/accounts/${encodeURIComponent(a.account_id)}`, 'PATCH', { min_override: Number(new FormData(mf).get('min')) }, 'Minimum payment saved.'); };
   const gl = main.querySelector<HTMLButtonElement>('[data-goto-limit]');
   if (gl) gl.onclick = () => { editingLimit = a.account_id; location.hash = '#/'; };
+  renderHoldings();
   renderTxns(a.account_id);
 }
 
@@ -2371,7 +2583,9 @@ function renderHoldings() {
     : holdSort.key === 'account' ? (accts.get(h.account_id)?.name ?? '').toLowerCase()
     : holdSort.key === 'gain' ? gainOf(h) : (h[holdSort.key] as number | null);
   // Filter pills: an asset class, or single stocks vs ETFs and funds.
-  const allHs = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005);
+  // On an account's page (data-acct) only that account's holdings.
+  const onlyAcct = el.dataset.acct;
+  const allHs = dash.holdings.filter((h) => Math.abs(h.value ?? 0) >= 0.005 && (!onlyAcct || h.account_id === onlyAcct));
   const pillTest: Record<string, (h: Holding) => boolean> = {
     all: () => true,
     single: (h) => h.type === 'equity',
@@ -2575,7 +2789,7 @@ function bankMenuHtml() {
 async function boot() {
   $('#add-bank-btn').onclick = openLink;
   $('#refresh-btn').onclick = () => sync();
-  window.addEventListener('hashchange', () => { txMonth = 'all'; txnLimit = 100; editingName = false; render(); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { txMonth = 'all'; txnLimit = 100; editingName = false; editingDetails = false; render(); window.scrollTo(0, 0); });
   const pb = $<HTMLButtonElement>('#privacy-btn');
   const showPrivacy = () => {
     pb.setAttribute('aria-pressed', String(privacy));

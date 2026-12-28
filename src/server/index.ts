@@ -302,7 +302,29 @@ const LOAN_KINDS = new Set(['mortgage', 'auto', 'student', 'personal', 'heloc', 
 
 const MANUAL_KINDS = new Set(['home', 'car', 'other', 'loan', 'metal', 'crypto', 'collectible']);
 const UNITS = new Set(['oz', 'g', 'kg', 'coin']);
-type ManualIn = { kind?: string; name?: string; value?: number; loan_kind?: string | null; quantity?: number | null; unit?: string | null; unit_price?: number | null; symbol?: string | null; rate?: number | null; min_payment?: number | null };
+type ManualIn = { kind?: string; name?: string; value?: number; loan_kind?: string | null; quantity?: number | null; unit?: string | null; unit_price?: number | null; symbol?: string | null; rate?: number | null; min_payment?: number | null; details?: string | null };
+
+// details: only these keys, each a number in range, an ISO date or a loan reference; null clears one.
+const DETAIL_KEYS: Record<string, (v: any) => boolean> = {
+  purchase_price: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10,
+  purchase_date: (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v),
+  loan_start: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e10,
+  loan_rate: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 100,
+  loan_years: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 50,
+  loan_link: (v) => typeof v === 'string' && v.length <= 120 && /^(a|m):/.test(v),
+};
+function detailsMerge(curJson: string | null, patch: any): string | { error: string } {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { error: 'Bad details' };
+  let cur: Record<string, unknown> = {};
+  try { cur = curJson ? JSON.parse(curJson) : {}; } catch { cur = {}; }
+  for (const [k, v] of Object.entries(patch)) {
+    if (!(k in DETAIL_KEYS)) return { error: `Unknown detail: ${k}` };
+    if (v === null) { delete cur[k]; continue; }
+    if (!DETAIL_KEYS[k](v)) return { error: `Check the value for ${k.replace(/_/g, ' ')}.` };
+    cur[k] = v;
+  }
+  return JSON.stringify(cur);
+}
 
 function manualBody(b: any, partial: boolean, cur?: any): ManualIn & { error?: string } {
   const out: ManualIn = {};
@@ -312,6 +334,7 @@ function manualBody(b: any, partial: boolean, cur?: any): ManualIn & { error?: s
   if ('loan_kind' in b) { if (b.loan_kind !== null && !LOAN_KINDS.has(b.loan_kind)) return { error: 'Unknown loan type' }; out.loan_kind = b.loan_kind; }
   if ('rate' in b) { if (b.rate !== null && !(num(b.rate) && b.rate < 100)) return { error: 'Enter a rate between 0 and 100.' }; out.rate = b.rate; }
   if ('min_payment' in b) { if (b.min_payment !== null && !num(b.min_payment)) return { error: 'Enter a monthly payment.' }; out.min_payment = b.min_payment; }
+  if ('details' in b) { const d = detailsMerge(cur?.details ?? null, b.details); if (typeof d !== 'string') return d; out.details = d; }
   const kind = out.kind ?? cur?.kind;
   if (kind === 'metal' || kind === 'crypto') {
     // Priced items: amount × price per unit. The stored value is kept in sync for totals and history.
@@ -343,8 +366,8 @@ app.patch('/api/manual/:id', (req, res) => {
   if (b.error) return res.status(400).json({ message: b.error });
   const pick = <K extends keyof ManualIn>(k: K) => (k in b ? b[k] : cur[k]);
   const changedValue = ['value', 'quantity', 'unit_price'].some((k) => k in b);
-  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, quantity = ?, unit = ?, unit_price = ?, symbol = ?, rate = ?, min_payment = ?, updated_at = ? WHERE id = ?')
-    .run(pick('kind'), pick('name'), pick('value'), pick('loan_kind'), pick('quantity'), pick('unit'), pick('unit_price'), pick('symbol'), pick('rate'), pick('min_payment'),
+  db.prepare('UPDATE manual_items SET kind = ?, name = ?, value = ?, loan_kind = ?, quantity = ?, unit = ?, unit_price = ?, symbol = ?, rate = ?, min_payment = ?, details = ?, updated_at = ? WHERE id = ?')
+    .run(pick('kind'), pick('name'), pick('value'), pick('loan_kind'), pick('quantity'), pick('unit'), pick('unit_price'), pick('symbol'), pick('rate'), pick('min_payment'), pick('details'),
       changedValue ? new Date().toISOString() : cur.updated_at, cur.id);
   res.json({ ok: true });
 });
@@ -537,7 +560,8 @@ app.get('/api/dashboard', (_req, res) => {
     (l) => ({ account_id: l.account_id, kind: l.kind, ...JSON.parse(l.data) }),
   );
   const holdings = db.prepare('SELECT account_id, security_id, name, ticker, type, quantity, price, value, cost_basis, currency FROM holdings ORDER BY value DESC').all();
-  const manual = db.prepare('SELECT id, kind, name, value, loan_kind, quantity, unit, unit_price, symbol, rate, min_payment, updated_at FROM manual_items ORDER BY kind, name').all();
+  const manual = db.prepare('SELECT id, kind, name, value, loan_kind, quantity, unit, unit_price, symbol, rate, min_payment, details, updated_at FROM manual_items ORDER BY kind, name').all()
+    .map((m: any) => { let d = {}; try { d = m.details ? JSON.parse(m.details) : {}; } catch { /* keep {} */ } return { ...m, details: d }; });
   const snapshots = db.prepare('SELECT account_id, date, balance FROM balance_snapshots ORDER BY date').all();
   const asset_classes = Object.fromEntries((db.prepare('SELECT ticker, class FROM asset_classes').all() as any[]).map((r) => [r.ticker, r.class]));
   res.json({ accounts, transactions: txOut, liabilities, holdings, manual, snapshots, asset_classes });
