@@ -3,21 +3,18 @@
 Your own personal finance dashboard: balances, net worth, spending, bills, debts and investments,
 running on your computer with your own bank connection. Works on Mac, Windows and Linux.
 
+![Projector dashboard (Plaid test data)](docs/screenshot.png)
+
 ## Run it
 
-1. **Make a Plaid developer account** at [dashboard.plaid.com](https://dashboard.plaid.com) and ask for
-   **Production** access (for personal use, your own name is fine). Then copy your `client_id` and
-   Production secret from **Developers → Keys**.
-2. **Get the code and add your keys.** Download this repo (**Code → Download ZIP**, or `git clone`), copy
-   `.env.example` to `.env` and put your keys in it. Or open the folder in Claude Code (or another AI
-   agent) and ask it to set things up for you.
-3. **Start it** with [Docker](https://www.docker.com/products/docker-desktop/):
-   ```sh
-   docker compose up -d --build
-   ```
-4. **Open http://localhost:9012** and click **+ Connect** to add your bank.
+1. **Make a free Plaid developer account** at [dashboard.plaid.com](https://dashboard.plaid.com) and copy
+   your **client ID** and **secret** from **Developers → Keys**.
+2. **Put them in `.env`:** copy `.env.example` to `.env` and paste them in. Or ask your AI agent (Claude
+   Code or similar) to set it up.
+3. **Start it with Docker:** `docker compose up -d --build`, then open http://localhost:9012 and click
+   **+ Connect**.
 
-Full setup, running without Docker, costs and tips: [docs/SETUP.md](docs/SETUP.md).
+More detail: [docs/SETUP.md](docs/SETUP.md).
 
 ## Change it
 
