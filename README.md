@@ -9,8 +9,12 @@ running on your computer with your own bank connection. Works on Mac, Windows an
 
 1. **Make a free Plaid developer account** at [dashboard.plaid.com](https://dashboard.plaid.com) and copy
    your **client ID** and **secret** from **Developers → Keys**.
-2. **Put them in `.env`:** copy `.env.example` to `.env` and paste them in. Or ask your AI agent (Claude
-   Code or similar) to set it up.
+2. **Put them in `.env`:** copy `.env.example` to `.env` and fill in these two lines. Or ask your AI agent
+   (Claude Code or similar) to set it up.
+   ```ini
+   PLAID_CLIENT_ID=your-client-id
+   PLAID_SECRET=your-secret
+   ```
 3. **Start it with Docker:** `docker compose up -d --build`, then open http://localhost:9012 and click
    **+ Connect**.
 
